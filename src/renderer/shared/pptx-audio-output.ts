@@ -1,3 +1,5 @@
+import type { ProgramAudioTap } from './program-audio-capture'
+
 const EDGE_SECONDS = 0.018
 
 type RoutedContext = AudioContext & { setSinkId?: (id: string) => Promise<void> }
@@ -7,12 +9,14 @@ interface Channel {
   gain: GainNode
   muted: boolean
   closing: boolean
+  releaseTap?: () => void
   target: number
   playing: () => void
 }
 
 /** Keep one audio output open across PPTX cues and videos. */
 export class PptxAudioOutput {
+  constructor(private tap?: ProgramAudioTap) {}
   private context?: RoutedContext
   private channels = new Map<HTMLMediaElement, Channel>()
   private sink: string | undefined
@@ -35,7 +39,7 @@ export class PptxAudioOutput {
         gain.gain.value = 0
         const node = context.createMediaElementSource(el)
         node.connect(gain).connect(context.destination)
-        channel = { node, gain, muted, closing: false, target: 0, playing: () => this.refresh(el) }
+        channel = { node, gain, muted, closing: false, target: 0, releaseTap: this.tap?.(gain), playing: () => this.refresh(el) }
         this.channels.set(el, channel)
         el.addEventListener('playing', channel.playing)
         el.addEventListener('seeked', channel.playing)
@@ -82,6 +86,7 @@ export class PptxAudioOutput {
       this.channels.delete(el)
       el.removeEventListener('playing', channel.playing)
       el.removeEventListener('seeked', channel.playing)
+      channel.releaseTap?.()
       channel.node.disconnect()
       channel.gain.disconnect()
       dispose()

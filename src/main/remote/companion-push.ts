@@ -66,7 +66,13 @@ async function post(name: string, value: string): Promise<void> {
 
 async function send(vars: Partial<CompanionVars>): Promise<void> {
   for (const [k, v] of diffVars(vars, lastSent)) {
-    await post(k, v)
+    try {
+      await post(k, v)
+    } catch (err) {
+      // Older imports keep receiving their existing variables. The heartbeat
+      // is present in every template and still detects a missing import.
+      if (!(err instanceof MissingVariable) || k === 'cuedeck_seen') throw err
+    }
     lastSent.set(k, v)
   }
 }

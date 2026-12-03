@@ -4,7 +4,7 @@ import { createAudienceTimer } from '../src/shared/audience-timer'
 import { encodeOscBundle, encodeOscMessage, parseOscPacket } from '../src/main/remote/osc'
 import { parseDurationMs, rawUrlToUtf8, resolveRemote, type RemoteStateView } from '../src/main/remote/commands'
 import { DEFAULT_OMT_SETTINGS, OMT_OUTPUT_OFF } from '../src/shared/types'
-import { COMPANION_VARS, companionVars, diffVars, type CompanionStateView } from '../src/main/remote/companion-vars'
+import { COMPANION_VARS, companionOfflineVars, companionVars, diffVars, type CompanionStateView } from '../src/main/remote/companion-vars'
 
 const video = { playing: false, anchorSec: 0, anchorAt: null, durationSec: 0, muted: false }
 const emptyDeck = {
@@ -23,6 +23,8 @@ const entry = (id: string, kind = 'pdf') =>
 
 const state = (over: Partial<RemoteStateView> = {}): RemoteStateView => ({
   projectPath: null, audienceOutputEnabled: true, testScreen: { manual: false, automatic: false }, syphon: initialState().syphon,
+  ndi: initialState().ndi,
+  syphonPrompter: initialState().syphonPrompter,
   audienceTimer: createAudienceTimer(),
   timer: { durationMs: 600_000, startedAt: null, elapsedMs: 0, running: false, cycles: 0 },
   timerPosition: 'top-right',
@@ -57,6 +59,47 @@ describe('трансляция', () => {
     expect(channels(resolveRemote(seg('stream/toggle'), [], on))).toEqual(['stream:stop'])
     expect(channels(resolveRemote(seg('stream/on'), [], on))).toEqual([])
     expect(channels(resolveRemote(seg('stream/off'), [], on))).toEqual(['stream:stop'])
+  })
+})
+
+describe('external network outputs', () => {
+  it('switches each NDI output independently and retries explicit enable', () => {
+    const initial = initialState()
+    const ndi = { ...initial.ndi, enabled: { timer: false, program: true, prompter: false } }
+    const calls = (path: string) => {
+      const result = resolveRemote(seg(path), [], state({ ndi }))
+      return result.ok && result.calls
+    }
+    expect(calls('ndi/program')).toEqual([{ channel: 'ndi:configure', args: [{ enabled: { program: false } }] }])
+    expect(calls('ndi/program/on')).toEqual([{ channel: 'ndi:configure', args: [{ enabled: { program: true } }] }])
+    expect(calls('ndi/timer/toggle')).toEqual([{ channel: 'ndi:configure', args: [{ enabled: { timer: true } }] }])
+    expect(calls('ndi/prompter/off')).toEqual([{ channel: 'ndi:configure', args: [{ enabled: { prompter: false } }] }])
+  })
+
+  it('uses actual NDI state on Companion buttons and clears stale tally', () => {
+    const initial = initialState()
+    const program = { ...initial.ndi.outputs.program, receivers: 2, program: true, preview: true }
+    const ndi = { ...initial.ndi, outputs: { ...initial.ndi.outputs, program } }
+    expect(companionVars({ ...initial, ndi }, Date.now(), 0)).toMatchObject({
+      cuedeck_ndi_program_state: 'off', cuedeck_ndi_program_program: '0', cuedeck_ndi_program_preview: '0',
+      cuedeck_ndi_program_receivers: '0',
+    })
+    program.state = 'on'
+    expect(companionVars({ ...initial, ndi }, Date.now(), 0)).toMatchObject({
+      cuedeck_ndi_program_state: 'on', cuedeck_ndi_program_program: '1', cuedeck_ndi_program_preview: '1',
+      cuedeck_ndi_program_receivers: '2',
+    })
+    expect(companionOfflineVars()).toMatchObject({
+      cuedeck_ndi_program_state: 'off', cuedeck_ndi_program_program: '0', cuedeck_ndi_program_preview: '0',
+      cuedeck_ndi_program_receivers: '0',
+    })
+  })
+
+  it('switches the local GPU prompter without targeting the audience output', () => {
+    const result = resolveRemote(seg('syphon-prompter/toggle'), [], state())
+    expect(result.ok && result.calls).toEqual([
+      { channel: 'syphon-prompter:configure', args: [{ enabled: true }] },
+    ])
   })
 })
 

@@ -20,6 +20,20 @@ import { initialState, store } from '../src/main/state'
 import { captureIpcHandlers, initRemote } from '../src/main/remote/server'
 
 let port: number
+const configureNdi = vi.fn((_event: unknown, patch: { enabled: { program: boolean } }) => {
+  const ndi = store.get().ndi
+  const enabled = patch.enabled.program
+  store.patch({ ndi: {
+    ...ndi,
+    enabled: { ...ndi.enabled, program: enabled },
+    outputs: {
+      ...ndi.outputs,
+      program: { ...ndi.outputs.program, state: enabled ? 'on' : 'off',
+        receivers: enabled ? 2 : 0, program: enabled, preview: false },
+    },
+  } })
+  return { ok: true }
+})
 const starts = vi.fn(() => store.patchTimer({ running: true, startedAt: Date.now() }))
 const servers: http.Server[] = []
 const originalCreateServer = http.createServer
@@ -47,6 +61,7 @@ function request(method: string, path: string, headers: http.OutgoingHttpHeaders
 beforeAll(async () => {
   captureIpcHandlers()
   ipcMain.handle('timer:start', starts)
+  ipcMain.handle('ndi:configure', configureNdi)
   await initRemote()
   const server = servers.find(s => (s.address() as AddressInfo | null)?.family === 'IPv4')
   if (!server) throw new Error('test server did not bind IPv4 loopback')
@@ -98,4 +113,18 @@ describe('remote HTTP method compatibility', () => {
     expect((await request(method, '/api/timer/start')).status).toBe(405)
     expect(starts).not.toHaveBeenCalled()
   })
+})
+
+it('dispatches NDI commands over HTTP and exposes actual tally separately from the enabled setting', async () => {
+  const on = await request('POST', '/api/ndi/program/on')
+  expect(on.status).toBe(200)
+  expect(configureNdi).toHaveBeenLastCalledWith(expect.anything(), { enabled: { program: true } })
+  const state = JSON.parse((await request('GET', '/api/state')).body)
+  expect(state.ndi.program).toEqual({ enabled: true, on: true, state: 'on', receivers: 2, program: true, preview: false })
+  expect(state.ndi.timer).toMatchObject({ enabled: false, on: false })
+  expect(state.ndi.prompter).toMatchObject({ enabled: false, on: false })
+
+  expect((await request('POST', '/api/ndi/program/toggle')).status).toBe(200)
+  expect(configureNdi).toHaveBeenLastCalledWith(expect.anything(), { enabled: { program: false } })
+  expect(JSON.parse((await request('GET', '/api/state')).body).ndi.program).toMatchObject({ enabled: false, on: false, receivers: 0, program: false })
 })

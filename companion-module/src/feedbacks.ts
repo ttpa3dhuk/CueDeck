@@ -1,4 +1,5 @@
 import type { CompanionFeedbackDefinitions } from '@companion-module/base'
+import { NETWORK_OUTPUTS } from './commands.js'
 import type ModuleInstance from './main.js'
 
 /** Палитра — как в CueDeck и на готовой странице (companion/build.ts). */
@@ -18,8 +19,10 @@ export const C = {
 type NoOptions = Record<string, never>
 
 export type FeedbacksSchema = {
-	output_active: { type: 'boolean'; options: { target: 'audience' | 'testScreen' | 'syphon' } }
-	syphon_warning: { type: 'boolean'; options: NoOptions }
+	output_active: { type: 'boolean'; options: { target: 'audience' | 'testScreen' | 'syphon' | 'syphonPrompter' } }
+	syphon_warning: { type: 'boolean'; options: { target?: 'syphon' | 'syphonPrompter' } }
+	ndi_output_state: { type: 'boolean'; options: { target: (typeof NETWORK_OUTPUTS)[number]; state: 'on' | 'error' } }
+	ndi_program_tally: { type: 'boolean'; options: { state: 'program' | 'preview' } }
 	project_named: { type: 'boolean'; options: NoOptions }
 	omt_output_on: { type: 'boolean'; options: { target: 'timer' | 'program' | 'prompter' } }
 	audience_timer_flag: {
@@ -67,19 +70,85 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 					choices: [
 						{ id: 'audience', label: 'Audience window' },
 						{ id: 'testScreen', label: 'Test screen' },
-						{ id: 'syphon', label: 'Syphon / Spout' },
+						{ id: 'syphon', label: 'Syphon / Spout: audience' },
+						{ id: 'syphonPrompter', label: 'Syphon / Spout: prompter' },
 					],
 				},
 			],
-			callback: (e) =>
-				e.options.target === 'syphon' ? st()?.outputs?.syphon.state === 'on' : !!st()?.outputs?.[e.options.target],
+			callback: ({ options: { target } }) => {
+				const outputs = st()?.outputs
+				return target === 'syphon' || target === 'syphonPrompter'
+					? outputs?.[target]?.state === 'on'
+					: !!outputs?.[target]
+			},
 		},
 		syphon_warning: {
 			type: 'boolean',
 			name: 'Syphon / Spout: blocked or unavailable',
-			options: [],
+			options: [
+				{
+					id: 'target',
+					type: 'dropdown',
+					label: 'Output',
+					default: 'syphon',
+					choices: [
+						{ id: 'syphon', label: 'Audience' },
+						{ id: 'syphonPrompter', label: 'Prompter' },
+					],
+				},
+			],
 			defaultStyle: { bgcolor: C.amberBg, color: C.white },
-			callback: () => ['blocked', 'error', 'unavailable'].includes(st()?.outputs?.syphon.state ?? ''),
+			callback: (e) =>
+				['blocked', 'error', 'unavailable'].includes(st()?.outputs?.[e?.options.target ?? 'syphon']?.state ?? ''),
+		},
+		ndi_output_state: {
+			type: 'boolean',
+			name: 'NDI: output is on or has an error',
+			defaultStyle: { bgcolor: C.greenBg, color: C.white },
+			options: [
+				{
+					id: 'target',
+					type: 'dropdown',
+					label: 'Output',
+					default: 'program',
+					choices: NETWORK_OUTPUTS.map((id) => ({
+						id,
+						label: id === 'program' ? 'Audience' : id === 'timer' ? 'Timer' : 'Prompter',
+					})),
+				},
+				{
+					id: 'state',
+					type: 'dropdown',
+					label: 'State',
+					default: 'on',
+					choices: [
+						{ id: 'on', label: 'On' },
+						{ id: 'error', label: 'Error' },
+					],
+				},
+			],
+			callback: ({ options: { target, state } }) => st()?.ndi?.[target]?.state === state,
+		},
+		ndi_program_tally: {
+			type: 'boolean',
+			name: 'NDI audience: receiver tally',
+			defaultStyle: { bgcolor: C.redBg, color: C.white },
+			options: [
+				{
+					id: 'state',
+					type: 'dropdown',
+					label: 'State',
+					default: 'program',
+					choices: [
+						{ id: 'program', label: 'Program' },
+						{ id: 'preview', label: 'Preview' },
+					],
+				},
+			],
+			callback: ({ options: { state } }) => {
+				const output = st()?.ndi?.program
+				return !!output?.on && (state === 'program' ? output.program : output.preview && !output.program)
+			},
 		},
 		project_named: {
 			type: 'boolean',

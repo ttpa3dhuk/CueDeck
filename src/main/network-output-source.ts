@@ -6,22 +6,59 @@ import { allowAudienceCapture } from './stream/streamer.js'
 import { acquireGhost, createHiddenAudienceWindow, createHiddenSpeakerWindow, createOmtAudioWindow,
   getActiveWindows, ghostWindow, releaseGhost } from './windows.js'
 import { ProgramAudioTimeline, ProgramVideoTimeline, type ProgramVideoCursor } from './program-playout.js'
+import { captureNdiTab } from './ndi/tab-video.js'
 import { clearProgramBitmapCache } from './program-bitmap-cache.js'
 
 type Role = 'audience' | 'speaker'
 type Listener = (image: NativeImage) => void
 interface VideoSource {
-  sizes: Map<Listener, number>
+  sizes: Map<Listener, { height: number; fps: number }>
   win: BrowserWindow | null
   tap: FrameTapLease | null
+  fast: { key: string; active: boolean; release?: () => void } | null
   watch: NodeJS.Timeout | null
   latest: NativeImage | null
 }
 const sources = new Map<Role, VideoSource>()
 const networkAudienceWindows = new WeakSet<BrowserWindow>()
 
+function deliver(source: VideoSource, image: NativeImage): void {
+  source.latest = image
+  for (const listener of source.sizes.keys()) {
+    try { listener(image) } catch (error) { log.warn('network video sink:', error) }
+  }
+}
+
+function followFast(source: VideoSource, target: BrowserWindow, height: number): void {
+  const fps = Math.max(...Array.from(source.sizes.values(), sink => sink.fps))
+  // Full-HD readback through the capture renderer improves NDI on Mac.
+  // On Shuttle, the same path reduced throughput below the window subscription.
+  const key = process.platform === 'darwin' && height <= 1080 && fps > 30 ? `${height}:${fps}` : ''
+  if (key === (source.fast?.key ?? '')) return
+  if (source.fast?.active) programVideo.markCut()
+  source.fast?.release?.()
+  source.fast = null
+  if (!key) return
+  const fast: NonNullable<VideoSource['fast']> = { key, active: false }
+  source.fast = fast
+  try {
+    fast.release = captureNdiTab(target, height, fps, image => {
+      if (source.fast !== fast) return
+      if (!fast.active) programVideo.markCut()
+      fast.active = true
+      deliver(source, image)
+    }, () => {
+      if (source.fast === fast && fast.active) {
+        fast.active = false
+        programVideo.markCut()
+      }
+    }).release
+  } catch (error) { log.warn('ndi: could not start tab capture', error) }
+}
+
 function follow(role: Role, source: VideoSource): void {
   const holder = 'network-output'
+  const height = Math.max(...Array.from(source.sizes.values(), sink => sink.height))
   const gpu = role === 'audience' && isGpuAudienceActive()
   const existing = gpu ? ghostWindow(role) : getActiveWindows().get(role)
   let target: BrowserWindow
@@ -30,7 +67,6 @@ function follow(role: Role, source: VideoSource): void {
     target = existing
   } else {
     if (gpu) return
-    const height = Math.max(...source.sizes.values())
     const scale = screen.getPrimaryDisplay().scaleFactor || 1
     const widthDip = Math.round(height * 16 / 9 / scale)
     const heightDip = Math.round(height / scale)
@@ -45,18 +81,21 @@ function follow(role: Role, source: VideoSource): void {
       if (width !== widthDip || currentHeight !== heightDip) target.setContentSize(widthDip, heightDip)
     }
   }
-  if (source.win === target && source.tap) return
+  if (source.win === target && source.tap) {
+    if (role === 'audience') followFast(source, target, height)
+    return
+  }
   if (role === 'audience' && source.win && programVideoUsers > 0) programVideo.markCut()
   source.tap?.release()
+  source.fast?.release?.()
+  source.fast = null
   source.tap = null
   source.win = target
   source.latest = null
   source.tap = acquireFrameTap(target.webContents, holder, image => {
-    source.latest = image
-    for (const fn of source.sizes.keys()) {
-      try { fn(image) } catch (error) { log.warn('network video sink:', error) }
-    }
+    if (!source.fast?.active) deliver(source, image)
   })
+  if (role === 'audience') followFast(source, target, height)
   const kick = (): void => {
     if (source.win === target && !target.isDestroyed()) target.webContents.invalidate()
   }
@@ -65,10 +104,10 @@ function follow(role: Role, source: VideoSource): void {
 }
 
 /** Both encoders sample the same compositor. Senders pace their own output. */
-export function acquireNetworkVideo(role: Role, _fps: number, listener: Listener, height: number): { release(): void } {
+export function acquireNetworkVideo(role: Role, fps: number, listener: Listener, height: number): { release(): void; setFps(fps: number): void } {
   let source = sources.get(role)
   if (!source) {
-    source = { sizes: new Map(), win: null, tap: null, watch: null, latest: null }
+    source = { sizes: new Map(), win: null, tap: null, fast: null, watch: null, latest: null }
     sources.set(role, source)
   }
   const current = source
@@ -76,12 +115,13 @@ export function acquireNetworkVideo(role: Role, _fps: number, listener: Listener
     if (!current.sizes.delete(listener) || current.sizes.size) return
     if (current.watch) clearInterval(current.watch)
     current.tap?.release()
+    current.fast?.release?.()
     current.win = null
     current.latest = null
     sources.delete(role)
     releaseGhost(role, 'network-output')
   }
-  current.sizes.set(listener, height)
+  current.sizes.set(listener, { height, fps })
   try {
     follow(role, current)
     if (current.latest) listener(current.latest)
@@ -90,7 +130,12 @@ export function acquireNetworkVideo(role: Role, _fps: number, listener: Listener
       catch (error) { log.warn('network video capture:', error) }
     }, 250)
   } catch (error) { release(); throw error }
-  return { release }
+  return { release, setFps: (fps) => {
+    const sink = current.sizes.get(listener)
+    if (!sink || sink.fps === fps) return
+    sink.fps = fps
+    follow(role, current)
+  } }
 }
 
 const programVideo = new ProgramVideoTimeline()
@@ -100,7 +145,7 @@ let lastProgramImage: NativeImage | null = null
 export function markProgramTransition(): void { programVideo.markCut() }
 
 /** Both program encoders read one bounded capture timeline at their own free slots. */
-export function acquireProgramVideo(fps: number, height: number): { cursor: ProgramVideoCursor; release(): void } {
+export function acquireProgramVideo(fps: number, height: number): { cursor: ProgramVideoCursor; release(): void; setFps(fps: number): void } {
   const lease = acquireNetworkVideo('audience', fps, image => {
     if (image === lastProgramImage) return
     lastProgramImage = image
@@ -109,7 +154,7 @@ export function acquireProgramVideo(fps: number, height: number): { cursor: Prog
   programVideoUsers++
   const cursor = programVideo.consumer()
   let released = false
-  return { cursor, release: () => {
+  return { cursor, setFps: lease.setFps, release: () => {
     if (released) return
     released = true
     lease.release()

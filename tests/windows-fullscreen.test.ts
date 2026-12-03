@@ -1,16 +1,20 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 
-const runtime = vi.hoisted(() => ({ windows: [] as any[], displayListeners: new Set<(...args: any[]) => void>(), state: { audienceOutputEnabled: true } as any }))
+const runtime = vi.hoisted(() => ({ windows: [] as any[], updatedBounds: new Map<number, object>(), displayListeners: new Set<(...args: any[]) => void>(), state: { audienceOutputEnabled: true } as any }))
 vi.mock('electron', () => ({
   BrowserWindow: class {
     options: any
     bounds: any
     destroyed = false
+    minimized = false
+    visible = false
+    children: any[] = []
     full: boolean
     handlers = new Map<string, () => void>()
     setFullScreen = vi.fn((value: boolean) => { this.full = value })
     setAlwaysOnTop = vi.fn()
-    show = vi.fn()
+    show = vi.fn(() => { this.visible = true })
+    restore = vi.fn(() => { this.minimized = false })
     showInactive = vi.fn()
     hide = vi.fn()
     focus = vi.fn()
@@ -24,6 +28,10 @@ vi.mock('electron', () => ({
     }
     once(name: string, callback: () => void) { this.on(name, callback) }
     isDestroyed() { return this.destroyed }
+    isMinimized() { return this.minimized }
+    isVisible() { return this.visible }
+    isFocused() { return false }
+    getChildWindows() { return this.children }
     isFullScreen() { return this.full }
     getBounds() { return this.bounds }
     setBounds(bounds: any) { this.bounds = bounds }
@@ -35,7 +43,7 @@ vi.mock('electron', () => ({
     removeListener: (_name: string, callback: (...args: any[]) => void) => runtime.displayListeners.delete(callback),
     getAllDisplays: () => [
       { id: 1, bounds: { x: 0, y: 0, width: 1800, height: 1169 }, workArea: { x: 0, y: 40, width: 1800, height: 1129 } },
-      { id: 2, bounds: { x: -1920, y: -36, width: 1920, height: 1080 } },
+      { id: 2, bounds: runtime.updatedBounds.get(2) ?? { x: -1920, y: -36, width: 1920, height: 1080 } },
       { id: 3, bounds: { x: 1800, y: 0, width: 1920, height: 1080 } },
     ],
     getPrimaryDisplay: () => ({ bounds: { x: 0, y: 0, width: 1800, height: 1169 }, workArea: { x: 0, y: 40, width: 1800, height: 1129 } }),
@@ -54,8 +62,41 @@ async function load(os = 'darwin', tile = false) {
   windows = await import('../src/main/windows.js')
 }
 function ready() { for (const w of runtime.windows) w.handlers.get('ready-to-show')?.() }
-beforeEach(() => { runtime.windows = []; runtime.displayListeners.clear(); runtime.state = { audienceOutputEnabled: true } })
-afterEach(() => { Object.defineProperty(process, 'platform', { value: platform }); vi.unstubAllEnvs() })
+beforeEach(() => { runtime.windows = []; runtime.updatedBounds.clear(); runtime.displayListeners.clear(); runtime.state = { audienceOutputEnabled: true } })
+afterEach(() => { Object.defineProperty(process, 'platform', { value: platform }); vi.unstubAllEnvs(); vi.useRealTimers() })
+
+describe('operator window on macOS activation', () => {
+  it('restores and focuses the existing operator while leaving the audience alone', async () => {
+    await load()
+    const active = windows.applyLayout('presenter-audience', { operator: 1, audience: 2 })
+    ready()
+    const operator = active.get('operator') as any
+    const audience = active.get('audience') as any
+    operator.minimized = true
+    operator.focus.mockClear()
+
+    windows.focusOperatorWindow()
+
+    expect(operator.restore).toHaveBeenCalledOnce()
+    expect(operator.focus).toHaveBeenCalledOnce()
+    expect(audience.focus).not.toHaveBeenCalled()
+    expect(runtime.windows).toHaveLength(2)
+  })
+
+  it('waits for the operator renderer and respects its visible modal', async () => {
+    await load()
+    const active = windows.applyLayout('solo', { operator: 1 })
+    const operator = active.get('operator') as any
+    windows.focusOperatorWindow()
+    expect(operator.show).not.toHaveBeenCalled()
+
+    ready()
+    operator.focus.mockClear()
+    operator.children.push({ isModal: () => true, isVisible: () => true })
+    windows.focusOperatorWindow()
+    expect(operator.focus).not.toHaveBeenCalled()
+  })
+})
 
 describe('full-display output windows', () => {
   it.each(['darwin', 'win32'])('hides and returns only the existing audience renderer on %s', async os => {
@@ -256,6 +297,27 @@ describe('full-display output windows', () => {
     expect(output.bounds).toEqual(changed)
     output.handlers.get('closed')?.()
     expect(runtime.displayListeners.size).toBe(0)
+  })
+  it('refits the same output after the display mode settles and uses current bounds before showing', async () => {
+    await load()
+    vi.useFakeTimers()
+    const active = windows.applyLayout('presenter-audience', { operator: 1, audience: 2 })
+    const output = active.get('audience') as any
+    const reported = { x: -1600, y: 0, width: 1600, height: 900 }
+    const settled = { x: -1280, y: 0, width: 1280, height: 720 }
+    for (const listener of runtime.displayListeners) listener({}, { id: 2, bounds: reported }, ['bounds'])
+    expect(output.bounds).toEqual(reported)
+
+    runtime.updatedBounds.set(2, settled)
+    ready()
+    expect(output.bounds).toEqual(settled)
+
+    // Model the OS adjusting the output after the initial resize.
+    output.bounds = reported
+    vi.advanceTimersByTime(250)
+    expect(output.bounds).toEqual(settled)
+    expect(active.get('audience')).toBe(output)
+    expect(runtime.windows).toHaveLength(2)
   })
   it.each(['darwin', 'win32'])('keeps development tiling windowed on %s', async (os) => {
     await load(os, true)

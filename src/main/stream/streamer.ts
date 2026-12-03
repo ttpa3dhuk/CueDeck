@@ -15,6 +15,7 @@ import type {
   StreamSide,
   StreamStatus,
 } from '../../shared/types.js'
+import { PROGRAM_AUDIO_FRAMES, PROGRAM_AUDIO_PLANES } from '../../shared/stream-program-audio.js'
 import { t } from '../../shared/i18n.js'
 import { redactRtmpText, streamSecretValues } from '../../shared/stream-redaction.js'
 import { fileStamp, logsDir } from '../diag.js'
@@ -703,7 +704,8 @@ export function initStream(): void {
       cb({})
       return
     }
-    cb({ video: aud.webContents.mainFrame, audio: aud.webContents.mainFrame, enableLocalEcho: true })
+    cb(fromEncoder ? { video: aud.webContents.mainFrame } :
+      { video: aud.webContents.mainFrame, audio: aud.webContents.mainFrame, enableLocalEcho: true })
   })
 
   ipcMain.handle('stream:set-settings', (_e, patch: Partial<StreamSettings>) => {
@@ -718,6 +720,12 @@ export function initStream(): void {
   ipcMain.handle('stream:stop', () => stopStream())
   ipcMain.handle('stream:toggle', () => toggleStream())
   ipcMain.handle('stream:save-log', () => saveLog())
+
+  ipcMain.on('stream-enc:program-audio-pcm', (e, data: unknown) => {
+    if (!enc || enc.isDestroyed() || e.sender !== audienceWindow()?.webContents) return
+    if (!(data instanceof Float32Array) || data.length !== PROGRAM_AUDIO_FRAMES * PROGRAM_AUDIO_PLANES) return
+    enc.webContents.send('stream-enc:program-audio-pcm', data)
+  })
 
   ipcMain.handle('stream-enc:init', (e) => (isEncoder(e) ? settings() : null))
   ipcMain.on('stream-enc:config', (e, cfg: StreamEncoderConfig) => {

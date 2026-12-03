@@ -1,7 +1,12 @@
 /** Play generated OMT PCM without HTMLMediaElement's adaptive live clock. */
+import type { ProgramAudioTap } from './program-audio-capture'
+
 type RoutedContext = AudioContext & { setSinkId?: (id: string) => Promise<void> }
 
 export class LiveAudio {
+  private releaseTap?: () => void
+
+  constructor(private tap?: ProgramAudioTap) {}
   private context: RoutedContext | null = null
   private source: MediaStreamAudioSourceNode | null = null
   private gain: GainNode | null = null
@@ -25,6 +30,7 @@ export class LiveAudio {
     this.gain = context.createGain()
     this.gain.gain.value = 0
     this.source.connect(this.gain).connect(context.destination)
+    this.releaseTap = this.tap?.(this.gain)
     void context.resume()
     return true
   }
@@ -64,6 +70,8 @@ export class LiveAudio {
 
   detach(): void {
     ++this.revision
+    this.releaseTap?.()
+    this.releaseTap = undefined
     this.gain?.disconnect()
     this.source?.disconnect()
     if (this.context) void this.context.close()

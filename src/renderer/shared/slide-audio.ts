@@ -1,10 +1,13 @@
 import type { AppState, Role, SlideAudioCue, SlideMedia } from '../../shared/types'
 import { applySinkId, shouldMute, slideVideoSrc } from './video'
+import type { ProgramAudioTap } from './program-audio-capture'
 import { PptxAudioOutput } from './pptx-audio-output'
 
 /** The deck's auxiliary cues follow the same output role and mute as its video. */
 export class SlideAudio {
-  readonly output = new PptxAudioOutput()
+  readonly output: PptxAudioOutput
+
+  constructor(tap?: ProgramAudioTap) { this.output = new PptxAudioOutput(tap) }
   private tracks = new Map<string, HTMLAudioElement>()
   private transitionTracks = new Map<string, HTMLAudioElement>()
   private timers = new Set<ReturnType<typeof setTimeout>>()

@@ -59,3 +59,10 @@ describe('live URI', () => {
     expect(liveDisplayName('live://device')).toBe(t('Внешний вход'))
   })
 })
+
+it('uses the list entry fit for its active visual item', () => {
+  const filePath = '/show/photo.png'
+  const playlist = [{ id: 'photos', filePath: '', liveFit: 'cover' as const,
+    items: [{ path: filePath, fileName: 'photo.png', kind: 'image' as const }] }]
+  expect(liveFitFor(playlist, 'photos', filePath)).toBe('cover')
+})

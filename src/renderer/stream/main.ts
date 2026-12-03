@@ -1,3 +1,4 @@
+import { PROGRAM_AUDIO_FRAMES, PROGRAM_AUDIO_PLANES, STREAM_AUDIO_RATE as SAMPLE_RATE } from '../../shared/stream-program-audio'
 import type { StreamSettings } from '../../preload/api'
 
 /**
@@ -10,9 +11,7 @@ import type { StreamSettings } from '../../preload/api'
  * кодирует его. Пропал захват (зал пересоздан сменой раскладки) — повторяем
  * последний кадр и перезахватываем.
  *
- * Звук: эфир зала (звук вкладки) + аудиовход с пульта → Web Audio микс →
- * AAC. Здесь Web Audio безопасен: это потоки, а не <video>-элементы
- * (createMediaElementSource увёл бы звук самого элемента).
+ * Звук: PCM от источников зала + аудиовход с пульта → Web Audio микс → AAC.
  */
 
 declare class MediaStreamTrackProcessor<T> {
@@ -28,7 +27,6 @@ let settings: StreamSettings = await api.init()
 const width = Math.round((settings.height * 16) / 9 / 2) * 2
 const height = settings.height
 const fps = settings.fps
-const SAMPLE_RATE = 48000
 
 const t0 = performance.now()
 const t0Wall = Date.now()
@@ -178,6 +176,25 @@ const inputGain = ac.createGain()
 programGain.connect(mixBus)
 inputGain.connect(mixBus)
 
+// Keep short PCM packets continuous on the mixer's clock without changing pitch.
+let nextProgramAt = 0
+api.onProgramAudio(data => {
+  const now = ac.currentTime
+  if (nextProgramAt - now > 0.1) return
+  if (nextProgramAt <= now) nextProgramAt = now + 0.035
+
+  const buffer = ac.createBuffer(PROGRAM_AUDIO_PLANES, PROGRAM_AUDIO_FRAMES, SAMPLE_RATE)
+  for (let channel = 0; channel < PROGRAM_AUDIO_PLANES; channel++) {
+    buffer.getChannelData(channel).set(data.subarray(channel * PROGRAM_AUDIO_FRAMES, (channel + 1) * PROGRAM_AUDIO_FRAMES))
+  }
+  const source = ac.createBufferSource()
+  source.buffer = buffer
+  source.connect(programGain)
+  source.onended = () => source.disconnect()
+  source.start(nextProgramAt)
+  nextProgramAt += buffer.duration
+})
+
 const splitter = ac.createChannelSplitter(2)
 mixBus.connect(splitter)
 const analysers = [ac.createAnalyser(), ac.createAnalyser()]
@@ -265,7 +282,6 @@ ctx.fillStyle = '#000'
 ctx.fillRect(0, 0, width, height)
 let latest: VideoFrame | null = null
 let fresh = false
-let programNode: MediaStreamAudioSourceNode | null = null
 let captureTimer: ReturnType<typeof setTimeout> | null = null
 
 function scheduleCapture(ms: number): void {
@@ -281,7 +297,7 @@ async function capture(): Promise<void> {
   try {
     stream = await navigator.mediaDevices.getDisplayMedia({
       video: { width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: fps } },
-      audio: { ...AUDIO_PROCESSING_OFF, channelCount: 2 } as MediaTrackConstraints,
+      audio: false,
     })
   } catch (e) {
     videoLive = false
@@ -290,16 +306,8 @@ async function capture(): Promise<void> {
     return
   }
   const vt = stream.getVideoTracks()[0]
-  const at = stream.getAudioTracks()[0]
   videoLive = true
-  diag('info', 'окно зала захвачено', { audio: !!at })
-
-  programNode?.disconnect()
-  programNode = null
-  if (at) {
-    programNode = ac.createMediaStreamSource(new MediaStream([at]))
-    programNode.connect(programGain)
-  }
+  diag('info', 'окно зала захвачено')
 
   const onEnded = (): void => {
     if (!videoLive) return

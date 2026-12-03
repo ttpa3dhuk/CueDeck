@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { COMPANION_VARS } from '../src/main/remote/companion-vars'
 import { REMOTE_COMMANDS } from '../src/main/remote/commands'
 
 /** Подставляет стартовые значения переменных кнопки: `$(local:n)` → `1`. */
@@ -12,9 +13,13 @@ function withLocals(url: string, locals: any[] = []): string {
   })
 }
 
+function readConfig(file: string) {
+  return JSON.parse(readFileSync(resolve(__dirname, '../companion', file), 'utf8'))
+}
+
 /** Адреса всех действий всех кнопок на всех страницах файла Companion. */
 function urls(file: string): string[] {
-  const cfg = JSON.parse(readFileSync(resolve(__dirname, '../companion', file), 'utf8'))
+  const cfg = readConfig(file)
   const out: string[] = []
   for (const page of Object.values<any>(cfg.pages))
     for (const row of Object.values<any>(page.controls))
@@ -32,6 +37,24 @@ const covers = (url: string, path: string, arg: string): boolean => {
 
 describe.each(['CueDeck.companionconfig', 'CueDeck.en.companionconfig'])('готовая страница %s', (file) => {
   const all = urls(file)
+
+  it('ships a complete set of variables and independent rows for network output controls', () => {
+    const cfg = readConfig(file)
+    const page = cfg.pages['7']
+    expect(page.id).toBe('cuedeckNetworkVideo')
+    expect(Object.keys(cfg.custom_variables)).toEqual(Object.keys(COMPANION_VARS))
+    for (const [row, prefix] of ['ndi/timer', 'ndi/program', 'ndi/prompter', 'syphon-prompter'].entries()) {
+      for (const [column, mode] of ['toggle', 'on', 'off'].entries()) {
+        const control = page.controls[row][column]
+        expect(control.steps[0].action_sets.down[0].options.url.value).toBe(`${prefix}/${mode}`)
+        expect(control.options.notes).toContain(`/api/${prefix}/${mode}`)
+        expect(control.style.layers[1].color.value).toContain('$(custom:cuedeck_seen)')
+      }
+    }
+    const tally = page.controls[1][3]
+    expect(tally.steps[0].action_sets.down).toHaveLength(0)
+    expect(JSON.stringify(tally.style)).toContain('$(custom:cuedeck_ndi_program_receivers)')
+  })
 
   it('каждая команда CueDeck есть хотя бы в одной кнопке', () => {
     const missing = REMOTE_COMMANDS.filter(

@@ -1,3 +1,5 @@
+import { buildAudioPlayer } from './audio-player'
+import { isAudioFile } from '../../shared/audio-file'
 import { slidePosition, pageForSlideLabel } from '../../shared/slide-numbering'
 import { SlideInteractive } from '../shared/slide-interactive'
 import { SlideLinkButtons } from '../shared/slide-link-buttons'
@@ -586,31 +588,30 @@ function retainedLiveUris(state: AppState): string[] {
   ]
 }
 
-/**
- * Режим вписывания живого входа (2.13). Гости приносят ноуты 4:3 и 16:10 —
- * по умолчанию поля по краям, но иногда просят заполнить экран целиком.
- * Настройка живёт у записи плейлиста: «этот ноут 16:10» должно запоминаться
- * за источником, а не сбрасываться на каждом переключении.
- */
-function applyLiveFit(
-  el: HTMLVideoElement,
+function applyDeckFit(
+  elements: ReadonlyArray<HTMLElement | null>,
   select: HTMLSelectElement | null,
   state: AppState,
-  uri: string | null,
+  path: string | null,
   playlistId: string | null,
 ): void {
-  const fit = liveFitFor(state.playlist, playlistId, uri)
-  el.style.objectFit = fit
+  const fit = liveFitFor(state.playlist, playlistId, path, path ? state.standaloneContentFits?.[path] : undefined)
+  for (const element of elements) {
+    if (!element || element.style.objectFit === fit) continue
+    element.style.objectFit = fit
+    element.classList.toggle('deck-fit-full-box', fit !== 'contain')
+  }
   if (!select) return
-  select.classList.toggle('hidden', !uri)
-  if (uri && document.activeElement !== select && select.value !== fit) select.value = fit
+  const visible = Boolean(path && !isAudioFile(path))
+  select.classList.toggle('hidden', !visible)
+  if (visible && select.value !== fit) select.value = fit
 }
 
 function applyProgramLive(state: AppState): void {
   livePool.retain(retainedLiveUris(state))
   const uri = state.fileKind === 'live' ? state.pdfPath : null
   const s = programLiveView.show(uri)
-  applyLiveFit(currentLive, currentLiveFit, state, uri, state.currentPlaylistId)
+  applyDeckFit([currentCanvas, currentImage, currentImageUnder, currentVideo, currentLive], currentLiveFit, state, state.pdfPath, state.currentPlaylistId)
   currentLiveStatus.classList.toggle('hidden', s.status === 'off' || s.status === 'live')
   currentLiveStatus.textContent = statusText(s)
   if (isOperator) updateLiveInfo(currentLiveInfo, uri, programLiveView)
@@ -632,7 +633,7 @@ function applyPreviewLive(state: AppState): void {
   applyPreviewMonitoring(previewLive, state)
   const s = previewLiveView.show(uri)
   previewLiveView.configureAudio(state.previewAudioOutputId === null, state.previewAudioOutputId)
-  if (previewLive) applyLiveFit(previewLive, previewLiveFit, state, uri, p.playlistId)
+  applyDeckFit([previewCanvas, previewImage, previewVideo, previewLive], previewLiveFit, state, p.path, p.playlistId)
   previewLiveStatus?.classList.toggle('hidden', s.status === 'off' || s.status === 'live')
   if (previewLiveStatus) previewLiveStatus.textContent = statusText(s)
   updateLiveInfo(previewLiveInfo, uri, previewLiveView)
@@ -1555,7 +1556,7 @@ function createPlaylistItem(entry: PlaylistEntry): HTMLLIElement {
       : entry.kind === 'image'
         ? 'IMG'
         : entry.kind === 'video'
-          ? 'VIDEO'
+          ? (isAudioFile(entry.filePath) ? 'AUDIO' : 'VIDEO')
           : entry.kind === 'live'
             ? t('ВХОД')
             : 'PDF'
@@ -2165,6 +2166,32 @@ function showFontPopup(anchor: HTMLElement, path: string): void {
       note.textContent = t('шрифт Microsoft, идёт с Windows и Office')
       li.append(' ', note)
     }
+    if (!isMicrosoftFont(f)) {
+      const google = document.createElement('button')
+      google.textContent = t('Найти в Google Fonts')
+      let found = false
+      google.addEventListener('click', async () => {
+        google.disabled = true
+        try {
+          const result = await window.api.fonts.google(path, f, found)
+          if (!result.found) {
+            google.textContent = t('Нет в Google Fonts')
+            return
+          }
+          if (!found) {
+            found = true
+            google.textContent = t('Скачать и добавить')
+            google.disabled = false
+          } else {
+            google.textContent = result.added ? t('Шрифт добавлен') : t('Новых файлов шрифта нет')
+          }
+        } catch {
+          google.disabled = false
+          showBanner(t('Не удалось получить шрифт из Google Fonts'), 8000)
+        }
+      })
+      li.append(' ', google)
+    }
     list.append(li)
   }
   const hint = document.createElement('div')
@@ -2660,7 +2687,11 @@ function retainPresenterVideo(video: HTMLVideoElement): HTMLVideoElement | null 
 
 function bindPresenterVideo(video: HTMLVideoElement): void {
   const active = (): boolean => video === currentVideo || video === mediaOverlay
-  rejectAudioOnlyVideo(video, () => { if (active()) void window.api.video.pause() })
+  rejectAudioOnlyVideo(
+    video,
+    () => { if (active()) void window.api.video.pause() },
+    () => video === currentVideo && isAudioFile(getState().pdfPath),
+  )
   video.addEventListener('error', () => {
     if (!video.getAttribute('src')) return
     if (video === currentVideo && getState().fileKind === 'video') {
@@ -3807,12 +3838,18 @@ function setupOperatorControls(): void {
   // Режим вписывания правится прямо на шине — просьбу «заполните весь экран»
   // отрабатываем, не уходя в настройки и не снимая источник с эфира.
   currentLiveFit?.addEventListener('change', () => {
-    const id = getState().currentPlaylistId
-    if (id) window.api.playlist.update(id, { liveFit: currentLiveFit.value as LiveFit })
+    const state = getState()
+    const id = state.currentPlaylistId ?? state.playlist.find(entry => entry.filePath === state.pdfPath)?.id
+    const liveFit = currentLiveFit.value as LiveFit
+    if (id) void window.api.playlist.update(id, { liveFit })
+    else void window.api.setStandaloneFit('program', liveFit)
   })
   previewLiveFit?.addEventListener('change', () => {
-    const id = getState().preview.playlistId
-    if (id) window.api.playlist.update(id, { liveFit: previewLiveFit.value as LiveFit })
+    const state = getState()
+    const id = state.preview.playlistId ?? state.playlist.find(entry => entry.filePath === state.preview.path)?.id
+    const liveFit = previewLiveFit.value as LiveFit
+    if (id) void window.api.playlist.update(id, { liveFit })
+    else void window.api.setStandaloneFit('preview', liveFit)
   })
 
   $('window-cancel').addEventListener('click', closeWindowModal)
@@ -4000,7 +4037,7 @@ function setupOperatorControls(): void {
   previewVideo!.addEventListener('ended', () => window.api.preview.video.ended())
   rejectAudioOnlyVideo(previewVideo!, () => {
     void window.api.preview.video.pause()
-  })
+  }, () => isAudioFile(getState().preview.path))
   previewVideo!.addEventListener('error', () => {
     if (getState().preview.kind !== 'video' || !previewVideo!.getAttribute('src')) return
     window.api.diag.log('error', `превью-видео не воспроизвелось: ${getState().preview.path}`, mediaErrorInfo(previewVideo!))
@@ -6885,7 +6922,10 @@ function buildOperatorBottomBar(): void {
   // Order: timer (left), notes, speaker message, TAKE (far right).
   // The message box is already a child of #op-bottombar (declared in HTML);
   // append() moves it into the right slot.
-  bottom.append(timerBox, notes, $('speaker-msg-box'), takeControls)
+  const speakerTools = document.createElement('div')
+  speakerTools.className = 'speaker-tools'
+  speakerTools.append(notes, $('speaker-msg-box'))
+  bottom.append(timerBox, speakerTools, buildAudioPlayer(showBanner), takeControls)
 
 
 }

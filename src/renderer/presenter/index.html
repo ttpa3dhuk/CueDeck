@@ -141,7 +141,7 @@
           <div id="audience-timer-preview" class="op-only hidden"></div>
           <div class="deck-label program op-only">
             <span>● ЭФИР</span>
-            <select id="current-live-fit" class="video-take-mode hidden" title="Как вписать захват в экран зала">
+            <select id="current-live-fit" class="video-take-mode hidden" title="Масштаб материала на экране зала">
               <option value="contain">⬛ вписать (поля)</option>
               <option value="cover">⛶ заполнить (обрезать)</option>
               <option value="fill">↔ растянуть</option>
@@ -186,7 +186,7 @@
               <option value="from-start">▶ с первого слайда</option>
               <option value="from-current">▶ с этого слайда</option>
             </select>
-            <select id="preview-live-fit" class="video-take-mode hidden" title="Как вписать захват в экран зала">
+            <select id="preview-live-fit" class="video-take-mode hidden" title="Масштаб материала на экране зала">
               <option value="contain">⬛ вписать (поля)</option>
               <option value="cover">⛶ заполнить (обрезать)</option>
               <option value="fill">↔ растянуть</option>
@@ -293,9 +293,8 @@
           </div>
         </aside>
         <section id="op-bottombar" class="op-bottombar op-only">
-          <!-- Reparented by buildOperatorBottomBar() into position: timer | notes | msg | TAKE -->
-          <div id="speaker-msg-box" class="speaker-msg">
-            <div class="label">Сообщение спикеру</div>
+          <!-- Reparented by buildOperatorBottomBar() into position: timers | notes/messages | audio | TAKE -->
+          <div id="speaker-msg-box" class="speaker-msg" aria-label="Сообщение спикеру">
             <div class="sm-presets" title="Клик — показать/снять, правый клик — изменить текст кнопки. Пустые строки — под свои сообщения">
               <button class="sm-preset" data-msg="Заканчивайте">Заканчивайте</button>
               <button class="sm-preset" data-msg="Ближе к микрофону">Ближе к микрофону</button>
@@ -858,7 +857,7 @@
                   <option value="libreoffice">LibreOffice</option>
                   <option value="powerpoint-static">PowerPoint (эксперимент)</option>
                 </select>
-                <p class="audio-hint compact">Движок для новых PPTX. Уже добавленные файлы сохраняют свой движок. Выбор по умолчанию действует до закрытия CueDeck.</p>
+                <p class="audio-hint compact">Движок для новых PPTX. Уже добавленные файлы сохраняют свой движок. Выбор сохраняется после перезапуска.</p>
               </div>
               <div class="remote-row">
                 <button id="pptx-rebuild-all" disabled>Пересобрать все PPTX</button>

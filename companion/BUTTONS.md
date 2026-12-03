@@ -17,6 +17,17 @@
 - **все команды** — CueDeck → **⚙ Настройки** → «Внешнее управление» → **Список команд…** (там же кнопка «копировать»; в Companion вставлять только хвост после `/api/`, например `timer/set/20`);
 - **все переменные** — Companion → **Variables** → **Custom Variables** (всё, что начинается на `cuedeck_`, с описанием). Переменные OMT: `cuedeck_omt_on` (выход включён), `cuedeck_omt_program` (красная — в эфире), `cuedeck_omt_preview` (зелёная — в превью), `cuedeck_omt_receivers` (число получателей).
 
+На странице «CueDeck: NDI и GPU» кнопка **NDI → ЗАЛ → ВКЛ** отправляет `ndi/program/on`. Та же команда есть в модуле CueDeck 0.5.1 как действие **NDI: Enable / disable output**. Проверьте наличие команды в списке CueDeck перед подключением к уже установленной сборке.
+
+| Что показать | Custom Variables готового файла | Variables модуля 0.5.1 |
+| --- | --- | --- |
+| Запуск NDI «Зал» | `cuedeck_ndi_program_state` | `ndi_program_state` |
+| Кто смотрит NDI «Зал» | `cuedeck_ndi_program_receivers` | `ndi_program_receivers` |
+| Tally NDI «Зал» | `cuedeck_ndi_program_program`, `cuedeck_ndi_program_preview` | `ndi_program_tally` |
+| Syphon/Spout «Суфлёр» | `cuedeck_syphon_prompter_state` | `syphon_prompter_state` |
+
+Состояние NDI бывает `off`, `on` и `error`. Кнопки новой страницы используют `cuedeck_seen`, чтобы через 10 секунд без обновления погасить устаревший статус. Модуль обновляет переменные через своё подключение и очищает состояние при потере связи.
+
 **Число или текст в одном месте.** Образцы на странице устроены так: значение лежит во вкладке **Local Variables** (переменная `n`, `min` или `text`), а адрес действия, подпись и лампа ссылаются на него: `playlist/select/$(local:n)`. Хочешь свою такую кнопку: **Local Variables** → добавить **User Value** с именем, в поле **Startup Value** значение, дальше пиши `$(local:имя)` в адресе, тексте и выражении цвета.
 
 **Кнопка с нуля:** пустая ячейка → **Regular button** → Step 1 → **+ Add action** → набрать `cuedeck` → **GET** → в URI путь команды.

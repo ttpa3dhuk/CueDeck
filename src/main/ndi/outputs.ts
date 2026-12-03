@@ -27,7 +27,7 @@ interface Output {
 }
 
 class WindowOutput implements Output {
-  private video: { release(): void } | null = null
+  private video: ReturnType<typeof acquireNetworkVideo> | null = null
   private releaseAudio: (() => void) | null = null
   private releaseCuts: (() => void) | null = null
 
@@ -56,7 +56,11 @@ class WindowOutput implements Output {
 
   setFps(fps: NdiFps): void {
     if (this.sender.fps === fps) return
-    if (this.role === 'audience') { this.sender.setFps(fps); return }
+    if (this.role === 'audience') {
+      this.video?.setFps(fps)
+      this.sender.setFps(fps)
+      return
+    }
     const next = this.acquireVideo(fps)
     this.video?.release()
     this.video = next

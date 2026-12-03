@@ -1,3 +1,6 @@
+import { ProgramAudioCapture } from '../shared/program-audio-capture'
+import { startAudioPlayerOutput } from '../shared/audio-player-output'
+import { isAudioFile } from '../../shared/audio-file'
 import { SlideInteractive } from '../shared/slide-interactive'
 import { SlideVisitedLinks, visitedLinkCrops } from '../shared/slide-visited-links'
 import { shouldReloadProgramDocument } from '../shared/program-document-reload'
@@ -47,7 +50,9 @@ const liveVideo = document.getElementById('live-video') as HTMLVideoElement
 const liveStatus = document.getElementById('live-status') as HTMLDivElement
 let mediaOverlay = document.getElementById('media-overlay') as HTMLVideoElement
 const videoForeground = new SlideVideoForeground(canvas, mediaOverlay, false, () => updateMediaOverlay(getState()))
-const slideAudio = new SlideAudio()
+const streamAudio = new ProgramAudioCapture()
+const tapProgramAudio = streamAudio.addNode.bind(streamAudio)
+const slideAudio = new SlideAudio(tapProgramAudio)
 const slideInteractive = new SlideInteractive(canvas, () => updateMediaOverlay(getState()))
 const slideVisitedLinks = new SlideVisitedLinks(canvas, () => updateMediaOverlay(getState()))
 const blackout = document.getElementById('blackout') as HTMLDivElement
@@ -82,7 +87,7 @@ function retainAudienceVideo(video: HTMLVideoElement): HTMLVideoElement | null {
 function bindAudienceVideo(video: HTMLVideoElement): void {
   rejectAudioOnlyVideo(video, () => {
     if (video === slideVideo || video === mediaOverlay) void window.api.video.pause()
-  })
+  }, () => video === slideVideo && isAudioFile(getState().pdfPath))
   video.addEventListener('error', () => {
     if (!video.getAttribute('src')) return
     if (video === slideVideo && getState().fileKind === 'video') {
@@ -159,7 +164,7 @@ function reportProgramLevel(state: AppState): void {
 }
 
 const livePool = new LivePool()
-const liveView = new LiveView(liveVideo, livePool)
+const liveView = new LiveView(liveVideo, livePool, tapProgramAudio)
 
 // Пул поднимает поток асинхронно (и переподключает упавший) — перерисовываем
 // по его событиям, а не только по патчам состояния.
@@ -177,7 +182,12 @@ function applyLive(state: AppState): void {
   livePool.retain(uri ? [uri] : [])
   const s = liveView.show(uri)
   // Режим вписывания задан у записи плейлиста (гости приносят 4:3 и 16:10).
-  liveVideo.style.objectFit = liveFitFor(state.playlist, state.currentPlaylistId, uri)
+  const fit = liveFitFor(state.playlist, state.currentPlaylistId, state.pdfPath, state.pdfPath ? state.standaloneContentFits?.[state.pdfPath] : undefined)
+  for (const element of [canvas, slideImage, slideImageUnder, slideVideo, liveVideo]) {
+    if (element.style.objectFit === fit) continue
+    element.style.objectFit = fit
+    element.classList.toggle('deck-fit-full-box', fit !== 'contain')
+  }
   liveStatus.classList.toggle('hidden', s.status === 'off' || s.status === 'live')
   liveStatus.textContent = s.status === 'error' ? (s.message ?? '') : ''
   liveVideo.muted = shouldMute(state, 'audience')
@@ -480,9 +490,15 @@ async function applyState(state: AppState, patch: Partial<AppState> | null): Pro
 
 async function bootstrap(): Promise<void> {
   await initBus()
+  const audioPlayers = startAudioPlayerOutput()
+  window.setInterval(() => {
+    const active = getState().stream.running
+    const elements = active ? [slideVideo, mediaOverlay, liveVideo, kvVideo, ...audioPlayers, ...document.querySelectorAll<HTMLAudioElement>('audio[data-pptx-cue]')] : []
+    streamAudio.update(active, elements.filter(el => !slideAudio.output.has(el)))
+  }, 20)
   await configureProgramMirror('audience', getState)
   setupTestScreen(document.body, 'audience')
-  const programTimerAudio = new ProgramTimerAudio('audience')
+  const programTimerAudio = new ProgramTimerAudio('audience', tapProgramAudio)
   setInterval(() => programTimerAudio.update(getState()), 100)
   new AudienceTimerView(document.getElementById('audience-timer')!, document.body,
     () => ({ timer: getState().audienceTimer, covered: getState().blackout }))

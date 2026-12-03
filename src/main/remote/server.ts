@@ -15,7 +15,7 @@ import { getMidiInputs, getRemoteSettings, setMidiInputs, setRemoteSettings, val
 import { audienceTimerStatus } from './companion-vars.js'
 import { configureCompanionPush } from './companion-push.js'
 import { store, type RemoteSettings, type RemoteStatus } from '../state.js'
-import { DEFAULT_REMOTE_SETTINGS } from '../../shared/types.js'
+import { DEFAULT_REMOTE_SETTINGS, NDI_OUTPUTS } from '../../shared/types.js'
 import { elapsedMs, formatMs, remainingMs, timerView } from '../../renderer/shared/timer.js'
 import { neighbour, programHasVideo, rawUrlToUtf8, resolveRemote, type RemoteArg } from './commands.js'
 import { helpPage } from './help-page.js'
@@ -215,8 +215,14 @@ function statusJson(): Record<string, unknown> {
     /** Язык интерфейса CueDeck: по нему модуль Companion выбирает язык кнопок. */
     lang: getLang(),
     outputs: { audience: s.audienceOutputEnabled, testScreen: s.testScreen.manual || s.testScreen.automatic,
-      syphon: { enabled: s.syphon.enabled, state: s.syphon.state, name: s.syphon.name, reason: s.syphon.reason } },
+      syphon: { enabled: s.syphon.enabled, state: s.syphon.state, name: s.syphon.name, reason: s.syphon.reason },
+      syphonPrompter: { enabled: s.syphonPrompter.enabled, state: s.syphonPrompter.state, name: s.syphonPrompter.name, reason: s.syphonPrompter.reason } },
     project: { name: s.projectPath ? basename(s.projectPath) : null, saved: Boolean(s.projectPath) },
+    ndi: Object.fromEntries(NDI_OUTPUTS.map((id) => {
+      const o = s.ndi.outputs[id]
+      const on = o.state === 'on'
+      return [id, { on, enabled: s.ndi.enabled[id], state: o.state, receivers: o.receivers, program: on && o.program, preview: on && o.preview }]
+    })),
     /** Выходы OMT: включён ли, сколько получателей, tally от vMix (в эфире / в превью). */
     omt: Object.fromEntries(
       (['timer', 'program', 'prompter'] as const).map((id) => {

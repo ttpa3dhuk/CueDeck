@@ -13,7 +13,12 @@ export type ContentBox = Pick<DOMRect, 'left' | 'top' | 'width' | 'height' | 'ri
 
 /** The authored slide occupies this box inside an object-fit:contain canvas. */
 export function containedBox(box: Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>, width: number, height: number): ContentBox {
-  const scale = width > 0 && height > 0 ? Math.min(box.width / width, box.height / height) : 0
+  return fittedBox(box, width, height, 'contain')
+}
+
+export function fittedBox(box: Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>, width: number, height: number, fit: string): ContentBox {
+  const scaleFor = fit === 'cover' ? Math.max : Math.min
+  const scale = fit !== 'fill' && width > 0 && height > 0 ? scaleFor(box.width / width, box.height / height) : 0
   const w = scale > 0 ? width * scale : box.width, h = scale > 0 ? height * scale : box.height
   const left = box.left + (box.width - w) / 2, top = box.top + (box.height - h) / 2
   return {left, top, width: w, height: h, right: left + w, bottom: top + h}
@@ -21,5 +26,5 @@ export function containedBox(box: Pick<DOMRect, 'left' | 'top' | 'width' | 'heig
 
 export function canvasContentBox(canvas: HTMLCanvasElement): ContentBox {
   const box = canvas.getBoundingClientRect()
-  return getComputedStyle(canvas).objectFit === 'contain' ? containedBox(box, canvas.width, canvas.height) : box
+  return fittedBox(box, canvas.width, canvas.height, getComputedStyle(canvas).objectFit)
 }

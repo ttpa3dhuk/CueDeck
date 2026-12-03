@@ -294,3 +294,20 @@ describe('In/Out range persistence', () => {
     expect(loaded.playlist[2].inSec).toBeUndefined()
   })
 })
+
+it('round-trips the audio playlist order and the four individual pad slots', async () => {
+  const projectPath = join(dir, 'show.pdpres')
+  const first = join(dir, 'tracks', 'first.wav')
+  const second = join(dir, 'tracks', 'second.mp3')
+  const outside = join(tmpdir(), 'outside.m4a')
+  const audioPlayerFiles = { queue: [second, first, second], pads: [null, first, null, outside] }
+
+  await saveProjectFile(projectPath, { playlist: [], keyVisualPath: null, audioPlayerFiles })
+
+  const stored = JSON.parse(await readFile(projectPath, 'utf8'))
+  expect(stored.audioPlayerFiles).toEqual({
+    queue: ['tracks/second.mp3', 'tracks/first.wav', 'tracks/second.mp3'],
+    pads: [null, 'tracks/first.wav', null, outside],
+  })
+  expect((await loadProjectFile(projectPath)).audioPlayerFiles).toEqual(audioPlayerFiles)
+})

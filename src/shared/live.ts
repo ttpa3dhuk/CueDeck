@@ -119,14 +119,18 @@ export function liveDisplayName(path: string): string {
  * пути (деск мог пережить очистку currentPlaylistId). Не нашли — дефолт.
  */
 export function liveFitFor(
-  playlist: readonly Pick<PlaylistEntry, 'id' | 'filePath' | 'liveFit'>[],
+  playlist: readonly Pick<PlaylistEntry, 'id' | 'filePath' | 'liveFit' | 'items'>[],
   playlistId: string | null,
   path: string | null,
+  fallback: LiveFit = DEFAULT_LIVE_FIT,
 ): LiveFit {
   if (!path) return DEFAULT_LIVE_FIT
   const byId = playlistId ? playlist.find((e) => e.id === playlistId) : undefined
-  const entry = byId?.filePath === path ? byId : playlist.find((e) => e.filePath === path)
-  return entry?.liveFit ?? DEFAULT_LIVE_FIT
+  const entry = byId && (byId.filePath === path || byId.items?.some(item => item.path === path))
+    ? byId
+    : playlist.find(e => e.filePath === path)
+  const fit = entry?.liveFit ?? fallback
+  return fit === 'cover' || fit === 'fill' ? fit : DEFAULT_LIVE_FIT
 }
 
 export function normalizeWindowFps(fps?: number): number {

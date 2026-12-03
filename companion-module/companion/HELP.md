@@ -10,7 +10,7 @@ The module controls CueDeck from Stream Deck and shows its state on the buttons:
 2. **Companion:** add the **CueDeck** connection. Same computer — leave `127.0.0.1` / `9420`.
 3. Open **Presets → CueDeck** and drag the buttons you need onto a page.
 
-**Companion on another computer:** in CueDeck also tick ☑ **From network**; in the connection enter the IP of the CueDeck computer.
+**Companion on another computer:** in CueDeck also tick ☑ **From network**. Enter the IP of the CueDeck computer in the connection. If network access is protected, copy the access key from CueDeck to the connection's **CueDeck access key / Ключ доступа CueDeck** field.
 
 ### Presets
 
@@ -22,13 +22,17 @@ The module controls CueDeck from Stream Deck and shows its state on the buttons:
 | Video on air    | play/pause with time left, from start, stop, ±10 s, sound on/off, loop                                                                                                                     |
 | Playlist        | next / previous speaker into preview, speaker 1–8 into preview or straight on air — red when on air, green when in preview                                                                 |
 | Speaker message | presets 1–4 (text from CueDeck), clear                                                                                                                                                     |
-| Preview         | slide ▶ / ◀, video, clear                                                                                                                                                                  |
+| Preview         | slide ▶ / ◀, video play/pause and ±10 s, clear                                                                                                                                                                  |
+
+The **Hall timer** presets control the clock on the audience screen. **Outputs and project** contains the audience window, test screen, Syphon/Spout, OMT and Save Project buttons. **NDI** has toggle, on and off buttons for the timer, audience and prompter outputs. Green means the output is running. Amber means it reported an error. The NDI audience tally button shows the receiver count and lights red for program or green for preview when a receiver sends tally. The corresponding variables include `ndi_program_receivers`, `ndi_program_tally` and `ndi_program_state`.
+
+NDI and the Syphon/Spout prompter buttons require CueDeck with those routes in its **Command list…**. Run the NDI outputs from CueDeck's output settings once to check that the NDI runtime is available.
 
 Preset button language — in the connection settings: Auto (as in CueDeck, default), English or Russian.
 
 ### Actions, feedbacks, variables
 
-- **Actions** cover every CueDeck command. For anything not listed use **Custom command** with a path from CueDeck → ⚙ Settings → External control → **Command list…**, e.g. `timer/set/20`.
+- **Actions** list the most common commands. For other commands use **Custom command** with a path from CueDeck → ⚙ Settings → External control → **Command list…**, e.g. `timer/set/20`.
 - **Feedbacks:** no connection, timer colour, time is over (blink), timer running, “timer only”, blackout, OMT on air / in preview, video playing, muted, loop, message shown, last slide, preview loaded, entry N on air / in preview.
 - **Variables:** `$(cuedeck:timer)`, `$(cuedeck:slide)`, `$(cuedeck:preview)`, `$(cuedeck:next)`, `$(cuedeck:video_remaining)`, `$(cuedeck:speaker_1)`…, `$(cuedeck:omt_on)`, `$(cuedeck:omt_program)`, `$(cuedeck:omt_preview)`, `$(cuedeck:omt_receivers)` — full list in **Variables → cuedeck**.
 
@@ -42,7 +46,9 @@ Program commands go **straight to the audience screen**, like the clicker.
 
 **Подключение:** в CueDeck ⚙ Настройки → **Внешнее управление** → ☑ **Включить**. В Companion добавить подключение **CueDeck** (на этом же компьютере ничего не менять). Дальше **Presets → CueDeck** — перетащить нужные кнопки на страницу. Язык подписей на кнопках пресетов — в настройках подключения.
 
-**Companion на другом компьютере:** в CueDeck ещё ☑ **Из сети**, в подключении — IP компьютера с CueDeck.
+**Companion на другом компьютере:** в CueDeck включите «Из сети», в подключении укажите IP компьютера с CueDeck. Если включена защита управления из сети, перенесите ключ из CueDeck в поле **CueDeck access key / Ключ доступа CueDeck**.
+
+**NDI и Syphon/Spout.** В разделе пресетов **NDI** есть включение, выключение и переключение каждого выхода. Зелёный фон показывает работающий выход, янтарный означает ошибку. Лампа NDI «Зал» показывает число получателей и меняет цвет, когда получатель отправляет tally. В пресетах «Выходы и проект» есть кнопки Syphon/Spout для зала и суфлёра. Для NDI и GPU-выхода суфлёра проверьте наличие команд в «Настройки → Внешнее управление → Список команд…» в вашей сборке CueDeck.
 
 Команда, которой нет в списке действий, — действие **Custom command** и путь из CueDeck → ⚙ Настройки → Внешнее управление → **Список команд…** (например `timer/set/20`).
 

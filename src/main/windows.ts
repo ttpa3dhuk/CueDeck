@@ -136,18 +136,34 @@ function createWindow(role: Role, displayId: number | undefined, fullscreen: boo
   if (role === 'audience' && windowed) {
     attachAudienceCloseGuard(win, () => activeWindows.get('audience') === win && !layoutClosingWindows.has(win))
   }
+  const targetDisplayId = fillDisplay ? displayId ?? screen.getDisplayMatching(bounds).id : undefined
   if (desktopDisplayWindow) {
     desktopDisplayWindows.add(win)
-    const targetDisplayId = screen.getDisplayMatching(bounds).id
-    // Native fullscreen used to follow display resolution/rotation changes.
-    // A desktop output surface must update its own bounds instead.
-    const onMetricsChanged = (_event: Electron.Event, display: Electron.Display, metrics: string[]) => {
-      if (!win.isDestroyed() && display.id === targetDisplayId && metrics.includes('bounds')) {
-        win.setBounds(display.bounds)
+    // Some display mode switches update the desktop geometry in multiple steps.
+    // Recheck the assigned screen after it settles without replacing the output.
+    let resizeCheck: ReturnType<typeof setTimeout> | undefined
+    const fitAssignedDisplay = (target: Electron.Rectangle) => {
+      if (win.isDestroyed()) return
+      const { x, y, width, height } = win.getBounds()
+      if (x !== target.x || y !== target.y || width !== target.width || height !== target.height) {
+        win.setBounds(target)
       }
     }
+    const onMetricsChanged = (_event: Electron.Event, display: Electron.Display, metrics: string[]) => {
+      if (display.id !== targetDisplayId ||
+          !metrics.some(metric => metric === 'bounds' || metric === 'scaleFactor' || metric === 'rotation')) return
+      fitAssignedDisplay(display.bounds)
+      clearTimeout(resizeCheck)
+      resizeCheck = setTimeout(() => {
+        const current = screen.getAllDisplays().find(item => item.id === targetDisplayId)
+        if (current) fitAssignedDisplay(current.bounds)
+      }, 250)
+    }
     screen.on('display-metrics-changed', onMetricsChanged)
-    win.once('closed', () => screen.removeListener('display-metrics-changed', onMetricsChanged))
+    win.once('closed', () => {
+      clearTimeout(resizeCheck)
+      screen.removeListener('display-metrics-changed', onMetricsChanged)
+    })
   }
 
   // Меню приложения на Windows садится в каждое окно строкой File / View / Help.
@@ -162,7 +178,8 @@ function createWindow(role: Role, displayId: number | undefined, fullscreen: boo
     if (win.isDestroyed()) return
     readyWindows.add(win)
     if (fillDisplay) {
-      win.setBounds(bounds)
+      const display = screen.getAllDisplays().find(item => item.id === targetDisplayId)
+      if (display) win.setBounds(display.bounds)
       if (macDisplayWindow) {
         // The pinned mode covers the menu bar and Dock on this display.
         // Neither mode changes NSApp presentation options or creates a Space.
@@ -310,6 +327,16 @@ export function getActiveWindows(): Map<Role, BrowserWindow> {
 
 export function getOperatorWindow(): BrowserWindow | undefined {
   return activeWindows.get('operator')
+}
+
+/** macOS activation should return to the operator, even with output windows open. */
+export function focusOperatorWindow(): void {
+  const operator = getOperatorWindow()
+  if (!operator || operator.isDestroyed() || !readyWindows.has(operator)) return
+  if (operator.getChildWindows().some(child => child.isModal() && child.isVisible())) return
+  if (operator.isMinimized()) operator.restore()
+  if (!operator.isVisible()) operator.show()
+  if (!operator.isFocused()) operator.focus()
 }
 
 /** Release only the physical screen; retain the program renderer and clocks. */

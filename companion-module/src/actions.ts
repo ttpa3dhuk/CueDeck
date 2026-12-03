@@ -1,5 +1,5 @@
-import type { CompanionActionDefinitions, DropdownChoice } from '@companion-module/base'
-import { commandFor, AUDIENCE_TIMER_CMDS, AUDIENCE_TIMER_SWITCHES, TIMER_MODES } from './commands.js'
+import type { CompanionActionDefinition, CompanionActionDefinitions, DropdownChoice } from '@companion-module/base'
+import { commandFor, AUDIO_PLAYER_CMDS, AUDIENCE_TIMER_CMDS, AUDIENCE_TIMER_SWITCHES, TIMER_MODES } from './commands.js'
 import type ModuleInstance from './main.js'
 
 type OnOff = 'toggle' | 'on' | 'off'
@@ -15,11 +15,14 @@ export type ActionsSchema = {
 	take_slide_mode: { options: { mode: string } }
 	output: { options: { target: string; mode: OnOff } }
 	omt_output: { options: { target: string; mode: OnOff } }
+	ndi_output: { options: { target: string; mode: OnOff } }
 	project_save: { options: Record<string, never> }
 	blackout: { options: { mode: OnOff } }
 	stream: { options: { mode: OnOff } }
+	audio_player: { options: { cmd: string } }
 	video: { options: { cmd: string } }
 	video_seek: { options: { direction: 'forward' | 'back'; seconds: number } }
+	preview_video_seek: ActionsSchema['video_seek']
 	video_mute: { options: { mode: OnOff } }
 	video_loop: { options: { mode: OnOff } }
 	playlist_entry: { options: { entry: number; target: 'preview' | 'air' } }
@@ -51,6 +54,34 @@ const onOffChoices: DropdownChoice<OnOff>[] = [
 
 const DURATION_HELP = 'Minutes (15), min:sec (1:30), h:mm:ss (1:00:00) or with a unit: 90s, 5m, 1h'
 
+const networkOutputOptions: CompanionActionDefinition<ActionsSchema['ndi_output']['options']>['options'] = [
+	{
+		id: 'target',
+		type: 'dropdown',
+		label: 'Output',
+		default: 'program',
+		choices: [
+			{ id: 'program', label: 'Audience' },
+			{ id: 'timer', label: 'Timer' },
+			{ id: 'prompter', label: 'Prompter' },
+		],
+	},
+	{ id: 'mode', type: 'dropdown', label: 'Mode', default: 'toggle', choices: onOffChoices },
+]
+const seekOptions: CompanionActionDefinition<ActionsSchema['video_seek']['options']>['options'] = [
+	{
+		id: 'direction',
+		type: 'dropdown',
+		label: 'Direction',
+		default: 'forward',
+		choices: [
+			{ id: 'forward', label: 'Forward' },
+			{ id: 'back', label: 'Back' },
+		],
+	},
+	{ id: 'seconds', type: 'number', label: 'Seconds', default: 10, min: 0.5, max: 3600, step: 0.5 },
+]
+
 export function UpdateActions(self: ModuleInstance): void {
 	const run = async (actionId: string, options: Record<string, unknown>): Promise<void> => {
 		const c = commandFor(actionId, options)
@@ -68,7 +99,8 @@ export function UpdateActions(self: ModuleInstance): void {
 					default: 'audience-output',
 					choices: [
 						{ id: 'audience-output', label: 'Audience window' },
-						{ id: 'syphon', label: 'Syphon (Mac) / Spout (Windows)' },
+						{ id: 'syphon', label: 'Syphon / Spout: audience' },
+						{ id: 'syphon-prompter', label: 'Syphon / Spout: prompter' },
 						{ id: 'test-screen', label: 'Test screen' },
 					],
 				},
@@ -78,20 +110,12 @@ export function UpdateActions(self: ModuleInstance): void {
 		},
 		omt_output: {
 			name: 'OMT: Enable / disable output',
-			options: [
-				{
-					id: 'target',
-					type: 'dropdown',
-					label: 'Output',
-					default: 'program',
-					choices: [
-						{ id: 'program', label: 'Audience' },
-						{ id: 'timer', label: 'Timer' },
-						{ id: 'prompter', label: 'Prompter' },
-					],
-				},
-				{ id: 'mode', type: 'dropdown', label: 'Mode', default: 'toggle', choices: onOffChoices },
-			],
+			options: networkOutputOptions,
+			callback: async (e) => run(e.actionId, e.options),
+		},
+		ndi_output: {
+			name: 'NDI: Enable / disable output',
+			options: networkOutputOptions,
 			callback: async (e) => run(e.actionId, e.options),
 		},
 		project_save: {
@@ -186,6 +210,22 @@ export function UpdateActions(self: ModuleInstance): void {
 		},
 
 		// ── Ролик в эфире ──
+		audio_player: {
+			name: 'Audio player: Transport and pads',
+			options: [
+				{
+					id: 'cmd',
+					type: 'dropdown',
+					label: 'Action',
+					default: 'play',
+					choices: AUDIO_PLAYER_CMDS.map((id, index) => ({
+						id,
+						label: ['Play', 'Pause', 'Stop', 'Mute / unmute', 'Pad 1', 'Pad 2', 'Pad 3', 'Pad 4'][index],
+					})),
+				},
+			],
+			callback: async ({ options }) => run('audio_player', options),
+		},
 		video: {
 			name: 'Video on air: Transport',
 			options: [
@@ -207,19 +247,12 @@ export function UpdateActions(self: ModuleInstance): void {
 		},
 		video_seek: {
 			name: 'Video on air: Skip',
-			options: [
-				{
-					id: 'direction',
-					type: 'dropdown',
-					label: 'Direction',
-					default: 'forward',
-					choices: [
-						{ id: 'forward', label: 'Forward' },
-						{ id: 'back', label: 'Back' },
-					],
-				},
-				{ id: 'seconds', type: 'number', label: 'Seconds', default: 10, min: 0.5, max: 3600, step: 0.5 },
-			],
+			options: seekOptions,
+			callback: async (e) => run(e.actionId, e.options),
+		},
+		preview_video_seek: {
+			name: 'Preview video: Skip',
+			options: seekOptions,
 			callback: async (e) => run(e.actionId, e.options),
 		},
 		video_mute: {

@@ -1,4 +1,5 @@
-import type { AppState, TimerMode, TimerPosition } from '../../shared/types.js'
+import { NDI_OUTPUTS, type AppState, type TimerMode, type TimerPosition } from '../../shared/types.js'
+import { AUDIO_PLAYER_COMMANDS } from '../../shared/audio-player-command.js'
 import { t } from '../../shared/i18n.js'
 import { FADE_MAX_MS } from '../../shared/take-transition.js'
 
@@ -43,12 +44,14 @@ export type RemoteStateView = Pick<
   | 'preview'
   | 'stream'
   | 'omt'
+  | 'ndi'
   | 'timerLoop'
   | 'timerTickEnabled'
   | 'timerGongEnabled'
   | 'audienceOutputEnabled'
   | 'testScreen'
   | 'syphon'
+  | 'syphonPrompter'
   | 'projectPath'
 >
 
@@ -57,6 +60,7 @@ type ArgKind = 'none' | 'duration' | 'index' | 'number' | 'seconds' | 'enum' | '
 type Group =
   | 'Эфир'
   | 'Видео в эфире'
+  | 'Аудиоплеер'
   | 'Плейлист'
   | 'Превью'
   | 'Таймер'
@@ -64,6 +68,7 @@ type Group =
   | 'Сообщение спикеру'
   | 'Трансляция'
   | 'Выходы OMT'
+  | 'Выходы NDI'
   | 'Выходы'
   | 'Проект'
 
@@ -327,6 +332,14 @@ export const REMOTE_COMMANDS: RemoteCommand[] = [
       ? [call('preview:set-slide-take-mode', a)] : t('режим: {values}', { values: 'from-start / from-current' }),
   },
   ...onOff('blackout', 'Эфир', 'Заставка / blackout', () => [call('blackout:toggle')], (s) => s.blackout),
+
+  ...AUDIO_PLAYER_COMMANDS.map((command, index): RemoteCommand => ({
+    path: `audio-player/${command}`,
+    group: 'Аудиоплеер',
+    arg: 'none',
+    title: ['Пуск', 'Пауза', 'Стоп', 'Приглушить аудиоплеер', 'Пэд 1', 'Пэд 2', 'Пэд 3', 'Пэд 4'][index], // i18n-ok: commandTitle()
+    build: () => [call('audio-player:command', command)],
+  })),
 
   // ── Видео в эфире ──
   {
@@ -740,17 +753,30 @@ export const REMOTE_COMMANDS: RemoteCommand[] = [
     (s) => s.omt.enabled[id],
   )),
 
+  ...NDI_OUTPUTS.flatMap((id) => (['toggle', 'on', 'off'] as const).map((action): RemoteCommand => ({
+    path: `ndi/${id}/${action}`,
+    ...(action === 'toggle' ? { aliases: [`ndi/${id}`] } : {}),
+    arg: 'none', group: 'Выходы NDI', // i18n-ok: translated by helpPage
+    what: id === 'timer' ? 'NDI: таймер' : id === 'program' ? 'NDI: зал' : 'NDI: суфлёр', // i18n-ok: translated by commandTitle
+    title: action === 'toggle' ? 'переключить' : action === 'on' ? 'включить' : 'выключить', // i18n-ok: translated by commandTitle
+    // Explicit on retries a failed sender even when its request is already enabled.
+    build: (_a, s) => [call('ndi:configure', { enabled: { [id]: action === 'toggle' ? !s.ndi.enabled[id] : action === 'on' } })],
+  }))),
   ...onOff('audience-output', 'Выходы', 'Окно зала',
     want => [call('audience-output:set-enabled', want)], s => s.audienceOutputEnabled),
   ...onOff('test-screen', 'Выходы', 'Тестовый экран',
     want => [call('test-screen:set-enabled', want)], s => s.testScreen.manual || s.testScreen.automatic),
   // Explicit on retries a blocked native output; off always tears it down.
-  ...(['toggle', 'on', 'off'] as const).map((action): RemoteCommand => ({
-    path: `syphon/${action}`, ...(action === 'toggle' ? { aliases: ['syphon'] } : {}),
-    arg: 'none', group: 'Выходы', what: 'Syphon / Spout', // i18n-ok: helpPage translates group and commandTitle translates what
+  ...(['syphon', 'syphon-prompter'] as const).flatMap((output) => (['toggle', 'on', 'off'] as const).map((action): RemoteCommand => ({
+    path: `${output}/${action}`, ...(action === 'toggle' ? { aliases: [output] } : {}),
+    arg: 'none', group: 'Выходы', // i18n-ok: helpPage translates group
+    what: output === 'syphon' ? 'Syphon / Spout' : 'Syphon / Spout: суфлёр', // i18n-ok: commandTitle translates what
     title: action === 'toggle' ? 'переключить' : action === 'on' ? 'включить' : 'выключить', // i18n-ok: commandTitle translates title
-    build: (_a, s) => [call('syphon:configure', { enabled: action === 'toggle' ? !s.syphon.enabled : action === 'on' })],
-  })),
+    build: (_a, s) => {
+      const status = output === 'syphon' ? s.syphon : s.syphonPrompter
+      return [call(`${output}:configure`, { enabled: action === 'toggle' ? !status.enabled : action === 'on' })]
+    },
+  }))),
   { path: 'project/save', arg: 'none', group: 'Проект', title: 'Сохранить проект', // i18n-ok: helpPage and commandTitle translate keys
     build: (_a, s) => s.projectPath ? [call('project:save')] : t('Сначала сохрани проект в CueDeck') },
 

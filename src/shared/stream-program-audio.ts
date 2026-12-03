@@ -1,0 +1,3 @@
+export const STREAM_AUDIO_RATE = 48000
+export const PROGRAM_AUDIO_FRAMES = 960
+export const PROGRAM_AUDIO_PLANES = 2

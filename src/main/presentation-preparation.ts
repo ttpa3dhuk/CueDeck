@@ -183,7 +183,6 @@ interface Runtime {
 let runtime: Runtime | null = null
 let pptxBackend: PresentationBackend = 'libreoffice'
 
-export function getPptxBackend(): PresentationBackend { return pptxBackend }
 export function setPptxBackend(backend: PresentationBackend): void {
   pptxBackend = backend
 }

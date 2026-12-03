@@ -157,3 +157,19 @@ describe('project transfer', () => {
     expect(beginProjectTransfer()).toBe(true)
   })
 })
+
+it('copies audio tracks and pad assignments with the collected project', async () => {
+  const music = join(dir, 'playlist.mp3')
+  const cue = join(dir, 'cue.wav')
+  await writeFile(music, 'music')
+  await writeFile(cue, 'cue')
+  const result = await transferProject({
+    ...options(), playlist: [],
+    audioPlayerFiles: { queue: [music, cue], pads: [cue, null, null, null] },
+  })
+
+  const { audioPlayerFiles } = await loadProjectFile(result.path)
+  expect(result.copied).toBe(2)
+  expect(audioPlayerFiles.pads).toEqual([audioPlayerFiles.queue[1], null, null, null])
+  expect(await Promise.all(audioPlayerFiles.queue.map(path => readFile(path, 'utf8')))).toEqual(['music', 'cue'])
+})

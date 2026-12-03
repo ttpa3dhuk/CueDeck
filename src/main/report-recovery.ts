@@ -1,3 +1,4 @@
+import { audioPlayerFiles, isAudioFile } from '../shared/audio-file.js'
 import { open, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep, win32 } from 'node:path'
 import { t } from '../shared/i18n.js'
@@ -74,6 +75,7 @@ export function selectRecoveryMarker(markers: DiagMarker[], markerN: number | un
 const supported = new Set(['pdf', 'pptx', 'ppt', 'odp', 'key', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'mp4', 'm4v', 'mov', 'webm'])
 function kindOf(path: string): FileKind | null {
   const ext = extname(path).slice(1).toLowerCase()
+  if (isAudioFile(path)) return 'video'
   if (!supported.has(ext)) return null
   return ext === 'pdf' ? 'pdf' : ['pptx', 'ppt', 'odp', 'key'].includes(ext) ? 'pptx'
     : ['mp4', 'm4v', 'mov', 'webm'].includes(ext) ? 'video' : 'image'
@@ -235,7 +237,7 @@ export async function readRecoveryProject(projectPath: string): Promise<Recovery
   const path = context.programPath ?? context.previewPath
   const isProgram = path === context.programPath
   return {
-    project: { playlist, playlistFolders: [], keyVisualPath: null },
+    project: { playlist, playlistFolders: [], keyVisualPath: null, audioPlayerFiles: audioPlayerFiles(null) },
     preview: path ? { path, slide: isProgram ? context.slide : context.previewSlide, positionSec: isProgram ? context.videoPositionSec! : context.previewVideoPositionSec!, kind: kindOf(path)! } : null,
     missing, context,
   }

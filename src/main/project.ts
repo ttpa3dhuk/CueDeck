@@ -1,3 +1,4 @@
+import { audioPlayerFiles, type AudioPlayerFiles } from '../shared/audio-file.js'
 import { readFile, rename, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { isLiveUri } from '../shared/live.js'
@@ -39,6 +40,7 @@ export function fromStoredPath(stored: string, projectPath: string): string {
 }
 
 export interface ProjectFile {
+  audioPlayerFiles?: AudioPlayerFiles
   programOverlay?: ProgramOverlayConfig
   audienceTimer?: AudienceTimerConfig
   schemaVersion: number
@@ -50,6 +52,7 @@ export interface ProjectFile {
 }
 
 export interface LoadedProject {
+  audioPlayerFiles: AudioPlayerFiles
   programOverlay?: ProgramOverlayConfig
   audienceTimer?: AudienceTimerConfig
   playlist: PlaylistEntry[]
@@ -116,6 +119,7 @@ export async function loadProjectFile(path: string): Promise<LoadedProject> {
   return {
     ...(parsed.audienceTimer ? { audienceTimer: audienceTimerConfig(parsed.audienceTimer) } : {}),
     ...(parsed.programOverlay ? { programOverlay: { ...overlay, path: overlay.path ? fromStoredPath(overlay.path, path) : null } } : {}),
+    audioPlayerFiles: audioPlayerFiles(parsed.audioPlayerFiles, file => fromStoredPath(file, path)),
     playlistFolders,
     playlist: normalizeFolderPlaylist(playlist, playlistFolders),
     keyVisualPath: keyVisual ? fromStoredPath(keyVisual, path) : null,
@@ -136,7 +140,7 @@ export async function flushProjectWrites(): Promise<void> {
 /** Manual saves and autosaves share one queue; atomic renames cannot race. */
 export function saveProjectFile(
   path: string,
-  data: { playlist: PlaylistEntry[]; playlistFolders?: PlaylistFolder[]; keyVisualPath: string | null; audienceTimer?: AudienceTimerConfig; programOverlay?: ProgramOverlayConfig },
+  data: { playlist: PlaylistEntry[]; playlistFolders?: PlaylistFolder[]; keyVisualPath: string | null; audienceTimer?: AudienceTimerConfig; programOverlay?: ProgramOverlayConfig; audioPlayerFiles?: AudioPlayerFiles },
 ): Promise<void> {
   const write = saveChain.then(() => writeProjectFile(path, data))
   saveChain = write.catch(() => undefined)
@@ -145,9 +149,10 @@ export function saveProjectFile(
 
 async function writeProjectFile(
   path: string,
-  data: { playlist: PlaylistEntry[]; playlistFolders?: PlaylistFolder[]; keyVisualPath: string | null; audienceTimer?: AudienceTimerConfig; programOverlay?: ProgramOverlayConfig },
+  data: { playlist: PlaylistEntry[]; playlistFolders?: PlaylistFolder[]; keyVisualPath: string | null; audienceTimer?: AudienceTimerConfig; programOverlay?: ProgramOverlayConfig; audioPlayerFiles?: AudioPlayerFiles },
 ): Promise<void> {
   const project: ProjectFile = {
+    ...(data.audioPlayerFiles ? { audioPlayerFiles: audioPlayerFiles(data.audioPlayerFiles, file => toStoredPath(file, path)) } : {}),
     ...(data.programOverlay ? { programOverlay: { ...programOverlay(data.programOverlay),
       path: data.programOverlay.path ? toStoredPath(data.programOverlay.path, path) : null } } : {}),
     ...(data.audienceTimer ? { audienceTimer: audienceTimerConfig(data.audienceTimer) } : {}),

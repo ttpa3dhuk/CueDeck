@@ -5,12 +5,20 @@ const m = vi.hoisted(() => ({
   frameCallbacks: new Map<any, (image: any) => void>(), leases: [] as Array<{ release: ReturnType<typeof vi.fn> }>,
   audioHandler: undefined as ((event: any, chunk: any) => void) | undefined,
   windows: [] as any[], allow: vi.fn(), releaseGhost: vi.fn(), failTap: false,
+  fast: [] as Array<{ frame: (image: any) => void; fail: () => void; release: ReturnType<typeof vi.fn> }>,
 }))
 vi.mock('electron', () => ({
   ipcMain: { on: (_name: string, fn: typeof m.audioHandler) => { m.audioHandler = fn } },
   screen: { getPrimaryDisplay: () => ({ scaleFactor: 1 }) },
 }))
 vi.mock('electron-log/main', () => ({ default: { warn: vi.fn() } }))
+vi.mock('../src/main/ndi/tab-video.js', () => ({
+  captureNdiTab: (_win: unknown, _height: number, _fps: number, frame: (image: any) => void, fail: () => void) => {
+    const capture = { frame, fail, release: vi.fn() }
+    m.fast.push(capture)
+    return capture
+  },
+}))
 vi.mock('../src/main/frame-tap.js', () => ({ acquireFrameTap: (wc: any, _holder: string, cb: (image: any) => void) => {
   if (m.failTap) throw new Error('tap failed')
   m.frameCallbacks.set(wc, cb)
@@ -51,11 +59,49 @@ beforeEach(() => {
   vi.useFakeTimers()
   m.active.clear(); m.ghosts.clear(); m.frameCallbacks.clear(); m.leases.length = 0; m.windows.length = 0
   m.gpu = false; m.failTap = false; m.audioHandler = undefined
+  m.fast.length = 0
   m.allow.mockClear(); m.releaseGhost.mockClear()
 })
-afterEach(() => { vi.useRealTimers() })
+const originalPlatform = process.platform
+afterEach(() => {
+  Object.defineProperty(process, 'platform', { value: originalPlatform })
+  vi.useRealTimers()
+})
 
 describe('network output shared capture', () => {
+  it('switches to tab frames at high rates and falls back after failure or a rate change', async () => {
+    Object.defineProperty(process, 'platform', { value: 'darwin' })
+    const { acquireNetworkVideo } = await import('../src/main/network-output-source')
+    const listener = vi.fn()
+    const lease = acquireNetworkVideo('audience', 30, listener, 1080)
+    const tap = m.frameCallbacks.get(m.windows[0].webContents)!
+    expect(m.fast).toHaveLength(0)
+    lease.setFps(50)
+    const fast = m.fast[0]
+    tap('startup')
+    fast.frame('tab')
+    tap('ignored')
+    expect(listener.mock.calls).toEqual([['startup'], ['tab']])
+    fast.fail()
+    tap('fallback')
+    expect(listener).toHaveBeenLastCalledWith('fallback')
+    lease.setFps(30)
+    expect(fast.release).toHaveBeenCalledOnce()
+    fast.frame('stale')
+    expect(listener).toHaveBeenLastCalledWith('fallback')
+    lease.release()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('keeps the window subscription at 50 fps on Windows', async () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' })
+    const { acquireNetworkVideo } = await import('../src/main/network-output-source')
+    const lease = acquireNetworkVideo('audience', 50, vi.fn(), 1080)
+    expect(m.fast).toHaveLength(0)
+    expect(m.leases).toHaveLength(1)
+    lease.release()
+  })
+
   it('shares a tap, gives a newcomer the latest frame, and tears down after the last release', async () => {
     const { acquireNetworkVideo } = await import('../src/main/network-output-source')
     const first = vi.fn(), second = vi.fn()

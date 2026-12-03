@@ -5,7 +5,8 @@ import { setOperatorApplicationMenu } from './application-menu.js'
 import { registerTestScreenIpc } from './test-screen.js'
 import { registerAudienceOutputIpc } from './audience-output.js'
 import { startupTestScreenAllowed } from '../shared/test-screen.js'
-import { getStartupSettings } from './display-mapping.js'
+import { setPptxBackend } from './presentation-preparation.js'
+import { getPptxBackend, getStartupSettings } from './display-mapping.js'
 import { app, BrowserWindow, ipcMain, Menu, protocol, screen, session, shell, systemPreferences } from 'electron'
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
@@ -33,7 +34,7 @@ import { DEFAULT_LANG, setLang, t } from '../shared/i18n.js'
 import { showNagDialog } from './nag-dialog.js'
 import { attachOperatorCloseGuard, requestQuit } from './quit-guard.js'
 import { autoAssignDisplays, defaultLayoutForDisplayCount, type Layout } from './layout.js'
-import { applyLayout, getOperatorWindow, reloadAllWindowsForLang, setOperatorWindowHook } from './windows.js'
+import { applyLayout, focusOperatorWindow, getOperatorWindow, reloadAllWindowsForLang, setOperatorWindowHook } from './windows.js'
 import { registerIpcHandlers, flushPendingWrites, kindOf, mimeOf, applyClickerShortcuts, suspendClickerShortcuts } from './ipc.js'
 import { programMirrorEnabled, registerProgramMirrorIpc } from './program-mirror.js'
 import { mediaDirFor } from './pptx-media.js'
@@ -136,7 +137,10 @@ async function handleMediaRequest(request: Request): Promise<Response> {
   const token = url.searchParams.get('v')
 
   let filePath: string | null = null
-  if (url.hostname === 'pdf-source') {
+  if (url.hostname === 'audio-player') {
+    const requested = url.searchParams.get('path')
+    if (requested && (state.audioPlayerFiles.queue.includes(requested) || state.audioPlayerFiles.pads.includes(requested))) filePath = requested
+  } else if (url.hostname === 'pdf-source') {
     filePath = await resolveSharedPdf(url)
   } else if (url.hostname === 'document') {
     filePath = resolvePdfDocument(url, { path: state.pdfPath, kind: state.fileKind, sha1: state.pdfSha1 }, state.preview, cachedPdfPathFor)
@@ -481,6 +485,7 @@ app.whenReady().then(async () => {
   // Внешнее управление зовёт те же обработчики, что и кнопки оператора, —
   // запоминаем их при регистрации (remote/server.ts).
   captureIpcHandlers()
+  setPptxBackend(getPptxBackend())
   registerIpcHandlers()
   registerProgramMirrorIpc()
   registerTestScreenIpc()
@@ -640,7 +645,9 @@ app.whenReady().then(async () => {
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) void bootLayout()
+    else focusOperatorWindow()
   })
+  app.on('did-become-active', focusOperatorWindow)
 })
 
 /**

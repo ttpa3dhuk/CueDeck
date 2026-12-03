@@ -503,8 +503,10 @@ export interface AppState {
    */
   fontIssues: Record<string, string[]>
   currentPlaylistId: string | null
+  standaloneContentFits?: Record<string, LiveFit>
   playlistCompact: boolean
   autoAdvance: boolean
+  audioPlayerFiles: import('./audio-file.js').AudioPlayerFiles
   keyVisualPath: string | null
   projectPath: string | null
   projectTransfer: ProjectTransferStatus | null

@@ -114,3 +114,6 @@ body:has(> .test-screen-view:not([hidden])) #audience-timer { z-index: 101; }
 .slide-visited-links { position: absolute; pointer-events: none; z-index: 6; }
 
 .slide-video-wait-foreground { visibility: hidden !important; }
+
+#slide-image, #slide-image-under { width: 100%; height: 100%; }
+canvas.deck-fit-full-box { width: 100% !important; height: 100% !important; }

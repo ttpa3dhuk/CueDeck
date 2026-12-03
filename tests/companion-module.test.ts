@@ -1,12 +1,14 @@
 import { createAudienceTimer } from '../src/shared/audience-timer'
-import { defaultSyphonStatus } from '../src/shared/types'
+import { initialState } from '../src/main/state'
 import { describe, expect, it } from 'vitest'
 import { resolveRemote, type RemoteStateView } from '../src/main/remote/commands'
 import {
   commandFor,
+  AUDIO_PLAYER_CMDS,
   AUDIENCE_TIMER_CMDS,
   AUDIENCE_TIMER_SWITCHES,
   commandUrl,
+  NETWORK_OUTPUTS,
   ON_OFF,
   PREVIEW_CMDS,
   TIMER_CMDS,
@@ -30,8 +32,10 @@ const entry = (id: string) =>
 const busy: RemoteStateView = {
   audienceOutputEnabled: true,
   testScreen: { manual: false, automatic: false },
-  syphon: defaultSyphonStatus(),
+  syphon: initialState().syphon,
   projectPath: '/x/show.pdpres',
+  ndi: initialState().ndi,
+  syphonPrompter: initialState().syphonPrompter,
   audienceTimer: createAudienceTimer(),
   timer: { durationMs: 600_000, startedAt: null, elapsedMs: 0, running: false, cycles: 0 },
   timerPosition: 'top-right',
@@ -75,6 +79,9 @@ function viaHttp(url: string) {
 const each = <T extends string>(list: readonly T[], f: (v: T) => [string, Record<string, unknown>]) => list.map(f)
 
 const ALL: [string, Record<string, unknown>][] = [
+  ...NETWORK_OUTPUTS.flatMap(target => each(ON_OFF, mode => ['ndi_output', { target, mode }])),
+  ...each(ON_OFF, mode => ['output', { target: 'syphon-prompter', mode }]),
+  ...each(['back', 'forward'] as const, direction => ['preview_video_seek', { direction, seconds: 5 }]),
   ...each(AUDIENCE_TIMER_CMDS, cmd => ['audience_timer', {cmd}]),
   ...AUDIENCE_TIMER_SWITCHES.flatMap(setting => each(ON_OFF, mode => ['audience_timer_switch', {setting, mode}])),
   ...each(TIMER_MODES, mode => ['audience_timer_mode', {mode}]),
@@ -94,6 +101,7 @@ const ALL: [string, Record<string, unknown>][] = [
   ['project_save', {}],
   ...each(ON_OFF, (mode) => ['blackout', { mode }]),
   ...each(ON_OFF, (mode) => ['stream', { mode }]),
+  ...each(AUDIO_PLAYER_CMDS, (cmd) => ['audio_player', { cmd }]),
   ...each(VIDEO_CMDS, (cmd) => ['video', { cmd }]),
   ['video_seek', { direction: 'forward', seconds: 10 }],
   ['video_seek', { direction: 'back', seconds: 2.5 }],

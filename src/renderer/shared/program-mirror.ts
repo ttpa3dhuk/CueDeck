@@ -1,3 +1,4 @@
+import { isAudioFile } from '../../shared/audio-file'
 import { programVideoSource, programVideoOwner } from '../../shared/program-source'
 import type { AppState, Role, VideoState } from '../../preload/api'
 import { BitmapCredit } from '../../shared/bitmap-credit'
@@ -52,7 +53,14 @@ export async function configureProgramMirror(windowRole: Role, getState: () => A
 export function loadProgramVideo(video: HTMLVideoElement, key: string): void {
   // Audio metering needs an origin-clean element even without frame sharing.
   video.crossOrigin = 'anonymous'
-  if (!enabled) { video.src = key; video.load(); return }
+  // Audio-only sources have no frames for the mirror. Keep the normal media
+  // transport and let the existing output routing select the audible window.
+  if (!enabled || isAudioFile(state?.().pdfPath)) {
+    releaseProgramVideo(video)
+    video.src = key
+    video.load()
+    return
+  }
   const source = role === owner()
   if (active?.video === video && active.key === key && active.source === source) return
   active?.dispose()
@@ -81,7 +89,9 @@ export function programVideoReady(video: HTMLVideoElement): boolean {
   return video.readyState >= 2 && !video.seeking
 }
 
-export function programClockOwner(): boolean { return !enabled || state!().layout === 'solo' || role === owner() }
+export function programClockOwner(): boolean {
+  return !enabled || isAudioFile(state!().pdfPath) || state!().layout === 'solo' || role === owner()
+}
 
 class Mirror {
   readonly canvas: HTMLCanvasElement

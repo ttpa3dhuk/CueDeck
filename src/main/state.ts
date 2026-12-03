@@ -105,6 +105,7 @@ export function initialState(): AppState {
     currentPlaylistId: null,
     playlistCompact: false,
     autoAdvance: false,
+    audioPlayerFiles: { queue: [], pads: [null, null, null, null] },
     keyVisualPath: null,
     projectPath: null,
     projectTransfer: null,

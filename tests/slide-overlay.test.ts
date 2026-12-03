@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { placeSlideOverlay, slideOverlayGeometry } from '../src/renderer/shared/video'
 
 describe('PowerPoint video geometry', () => {
@@ -19,7 +19,10 @@ describe('PowerPoint video geometry', () => {
   })
 })
 
+afterEach(() => vi.unstubAllGlobals())
+
 it('aligns video with letterboxed canvas pixels in a short operator pane', () => {
+  vi.stubGlobal('getComputedStyle', () => ({ objectFit: 'contain' }))
   const element = { style: {} } as unknown as HTMLElement
   const canvas = { clientWidth:400, clientHeight:80, width:1600, height:900, offsetLeft:10, offsetTop:20 } as unknown as HTMLElement
   placeSlideOverlay(element, canvas, {x:0,y:0,w:1,h:1})
@@ -27,4 +30,16 @@ it('aligns video with letterboxed canvas pixels in a short operator pane', () =>
   expect(parseFloat(element.style.height)).toBeCloseTo(80)
   expect(parseFloat(element.style.left)).toBeCloseTo(10+(400-80*16/9)/2)
   expect(parseFloat(element.style.top)).toBeCloseTo(20)
+})
+
+it.each([
+  ['cover', 400, 225, 10, -52.5],
+  ['fill', 400, 80, 10, 20],
+])('uses %s geometry for the PPTX layer', (objectFit, width, height, left, top) => {
+  vi.stubGlobal('getComputedStyle', () => ({ objectFit }))
+  const element = { style: {} } as unknown as HTMLElement
+  const canvas = { clientWidth:400, clientHeight:80, width:1600, height:900, offsetLeft:10, offsetTop:20 } as unknown as HTMLElement
+  placeSlideOverlay(element, canvas, {x:0,y:0,w:1,h:1})
+  expect([element.style.width, element.style.height, element.style.left, element.style.top].map(parseFloat))
+    .toEqual([width, height, left, top])
 })

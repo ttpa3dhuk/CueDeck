@@ -4,7 +4,7 @@
 	"id": "cuedeck-cuedeck",
 	"name": "CueDeck",
 	"shortname": "cuedeck",
-	"description": "CueDeck — presentation playout for live events: speaker playlist, preview/program, timer on the confidence monitor, video, blackout",
+	"description": "Control CueDeck presentations, video and timers from Companion. Switch NDI, OMT and Syphon/Spout outputs and see receiver tally on your buttons.",
 	"version": "0.0.0",
 	"license": "MIT",
 	"repository": "git+https://github.com/bitfocus/companion-module-cuedeck-cuedeck.git",
@@ -34,6 +34,11 @@
 		"speaker",
 		"playlist",
 		"pdf",
-		"pptx"
+		"pptx",
+		"ndi",
+		"omt",
+		"syphon",
+		"spout",
+		"tally"
 	]
 }

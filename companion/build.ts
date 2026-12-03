@@ -3,8 +3,7 @@
  *   npx vite-node companion/build.ts   →   companion/CueDeck.companionconfig (RU)
  *                                          companion/CueDeck.en.companionconfig (EN)
  *
- * Две страницы — по языку интерфейса CueDeck: «Страница Companion…» отдаёт ту,
- * что совпадает с ним (server.ts). Подписи — таблица LABELS ниже, английские —
+ * Два файла. «Экспорт страницы…» сохраняет файл на языке интерфейса CueDeck (server.ts). Подписи — таблица LABELS ниже, английские —
  * те же слова, что у модуля Companion (companion-module/src/presets.ts).
  *
  * Файл импортируется в Companion (Import / Export) и приносит всё сразу:
@@ -35,6 +34,7 @@ import { writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { REMOTE_COMMANDS, commandTitle } from '../src/main/remote/commands'
 import { setLang } from '../src/shared/i18n'
+import { NDI_OUTPUTS } from '../src/shared/types'
 import { COMPANION_VARS, COMPANION_VARS_EN } from '../src/main/remote/companion-vars'
 
 type Lang = 'ru' | 'en'
@@ -652,6 +652,10 @@ function build(lang: Lang, file: string): void {
   setLang(lang)
   const extraLabels: Record<string, [string, string]> = {
     'syphon': ['SYPHON / SPOUT', 'SYPHON / SPOUT'],
+    'syphon-prompter': ['GPU\nСУФЛЁР', 'GPU\nPROMPTER'],
+    'ndi/timer': ['NDI\nТАЙМЕР', 'NDI\nTIMER'],
+    'ndi/program': ['NDI\nЗАЛ', 'NDI\nAUDIENCE'],
+    'ndi/prompter': ['NDI\nСУФЛЁР', 'NDI\nPROMPTER'],
     'audience-output': ['ОКНО ЗАЛА', 'AUDIENCE'],
     'test-screen': ['ТЕСТ ЭКРАН', 'TEST SCREEN'],
     'project/save': ['СОХРАНИТЬ\nПРОЕКТ', 'SAVE\nPROJECT'],
@@ -730,6 +734,42 @@ function build(lang: Lang, file: string): void {
     })
   })
   pageDefs.push({id:'cuedeckHallTimer', name:lang === 'ru' ? 'CueDeck: таймер зала' : 'CueDeck: hall timer', grid:hallGrid})
+  const outputGrid = Object.fromEntries(NDI_OUTPUTS.map((id, i) => [
+    i,
+    row(...REMOTE_COMMANDS.filter(c => c.path.startsWith(`ndi/${id}/`)).map(c => {
+      const state = cv(`cuedeck_ndi_${id}_state`)
+      return button({
+        cmd: c.path, label: extraLabel(c.path, ''), size: 20, notes: `${commandTitle(c)}\n/api/${c.path}`,
+        bg: x(`!(${online}) ? '${C.black}' : ${state} == 'error' ? '${C.amberBg}' : ${state} == 'on' ? '${C.greenBg}' : '${C.black}'`),
+      })
+    })),
+  ]))
+  outputGrid[1][3] = button({
+    label: extraLabels['ndi/program'][lang === 'ru' ? 0 : 1],
+    value: x(`!(${online}) ? '${T.offline}' : ${cv('cuedeck_ndi_program_program')} == '1' ? '${T.omtAir}' : ${cv('cuedeck_ndi_program_preview')} == '1' ? '${T.omtPreview}' : ${cv('cuedeck_ndi_program_receivers')}`),
+    bg: x(`!(${online}) ? '${C.black}' : ${cv('cuedeck_ndi_program_program')} == '1' ? '${C.redBg}' : ${cv('cuedeck_ndi_program_preview')} == '1' ? '${C.greenBg}' : '${C.black}'`),
+    notes: lang === 'ru' ? 'NDI «Зал»: эфир, превью или число получателей.' : 'NDI audience: program, preview or receiver count.',
+  })
+  outputGrid[3] = row(...REMOTE_COMMANDS.filter(c => c.path.startsWith('syphon-prompter/')).map(c => {
+    const state = cv('cuedeck_syphon_prompter_state')
+    return button({
+      cmd: c.path, label: extraLabel(c.path, ''), size: 20, notes: `${commandTitle(c)}\n/api/${c.path}`,
+      bg: x(`!(${online}) ? '${C.black}' : (${state} == 'blocked' || ${state} == 'error' || ${state} == 'unavailable') ? '${C.amberBg}' : ${state} == 'on' ? '${C.greenBg}' : '${C.black}'`),
+    })
+  }))
+  pageDefs.push({ id: 'cuedeckNetworkVideo', name: lang === 'ru' ? 'CueDeck: NDI и GPU' : 'CueDeck: NDI and GPU', grid: outputGrid })
+
+  const audioControls = REMOTE_COMMANDS.filter(c => c.group === 'Аудиоплеер').map(command => button({
+    cmd: command.path,
+    label: commandTitle(command),
+    size: 18,
+    notes: `${commandTitle(command)}\n/api/${command.path}`,
+  }))
+  pageDefs.push({
+    id: 'cuedeckAudioPlayer', name: lang === 'ru' ? 'CueDeck: аудиоплеер' : 'CueDeck: audio player',
+    grid: { 0: row(...audioControls.slice(0, 4)), 1: row(...audioControls.slice(4)) },
+  })
+
   const pages = Object.fromEntries(
     pageDefs.map((p, i) => [
       String(i + 1),

@@ -2,7 +2,7 @@ import { timerFont } from '../shared/timer-font.js'
 import { DEFAULT_TIMER_ADJUSTMENTS, timerAdjustments } from '../shared/timer-controls.js'
 import { sanitizeSlideFadeMs } from '../shared/slide-transition.js'
 import { sanitizeStoredVideoRange } from '../shared/video-range.js'
-import { isPresentationBackend } from '../shared/presentation-preparation.js'
+import { isPresentationBackend, type PresentationBackend } from '../shared/presentation-preparation.js'
 import { sanitizeSpeakerToolbarScale } from '../shared/prompter-toolbar.js'
 import { DEFAULT_TAKE_FADE_MS, sanitizeTakeFadeMs } from '../shared/take-transition.js'
 import Store from 'electron-store'
@@ -83,6 +83,7 @@ interface PersistedShape {
   audioOutputId: string | null
   previewAudioOutputId: string | null
   /** Путь к LibreOffice, указанный оператором вручную (установка вне стандартных папок). */
+  pptxBackend: PresentationBackend
   sofficePath: string | null
   timerTickEnabled: boolean
   timerGongEnabled: boolean
@@ -160,6 +161,7 @@ const STORE_DEFAULTS: PersistedShape = {
   audienceAlwaysOnTop: true,
   audioOutputId: null,
   previewAudioOutputId: null,
+  pptxBackend: 'libreoffice',
   sofficePath: null,
   timerTickEnabled: false,
   timerGongEnabled: false,
@@ -511,6 +513,16 @@ export function getAudienceTimer(): AudienceTimerConfig {
 }
 export function setAudienceTimer(config: AudienceTimerConfig): void {
   store().set('audienceTimer', audienceTimerConfig(config))
+}
+
+export function getPptxBackend(): PresentationBackend {
+  const backend = store().get('pptxBackend')
+  if (backend === 'powerpoint-static' && (process.platform === 'darwin' || process.platform === 'win32')) return backend
+  return 'libreoffice'
+}
+
+export function setPptxBackend(backend: PresentationBackend): void {
+  store().set('pptxBackend', backend)
 }
 
 export function getSofficePath(): string | null {

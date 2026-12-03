@@ -1,3 +1,4 @@
+import { NETWORK_OUTPUTS, ON_OFF } from './commands.js'
 import type {
 	CompanionButtonStyleProps,
 	CompanionPresetDefinitions,
@@ -391,12 +392,18 @@ export function UpdatePresets(self: ModuleInstance): void {
 		add('preview_next', 'Preview: next slide', t.pvNext, [a('preview', { cmd: 'next' })]),
 		add('preview_prev', 'Preview: previous slide', t.pvPrev, [a('preview', { cmd: 'prev' })]),
 		add('preview_video', 'Preview: video play / pause', t.pvVideo, [a('preview', { cmd: 'video_toggle' })]),
+		add('preview_video_back', 'Preview video: back 10 seconds', '◀ 10s', [
+			a('preview_video_seek', { direction: 'back', seconds: 10 }),
+		]),
+		add('preview_video_forward', 'Preview video: forward 10 seconds', '10s ▶', [
+			a('preview_video_seek', { direction: 'forward', seconds: 10 }),
+		]),
 		add('preview_clear', 'Preview: clear', t.pvClear, [a('preview', { cmd: 'clear' })]),
 	]
 
 	const ru = self.presetLang() === 'ru'
 	const outputControls = [
-		...(['syphon', 'audience-output', 'test-screen'] as const).flatMap((target) => {
+		...(['syphon', 'syphon-prompter', 'audience-output', 'test-screen'] as const).flatMap((target) => {
 			const label =
 				target === 'syphon'
 					? 'SYPHON\nSPOUT'
@@ -407,17 +414,36 @@ export function UpdatePresets(self: ModuleInstance): void {
 						: ru
 							? 'ТЕСТОВЫЙ\nЭКРАН'
 							: 'TEST\nSCREEN'
-			const flag = target === 'audience-output' ? 'audience' : target === 'test-screen' ? 'testScreen' : 'syphon'
+			const labels = {
+				syphon: label,
+				'syphon-prompter': ru ? 'GPU\nСУФЛЁР' : 'GPU\nPROMPTER',
+				'audience-output': label,
+				'test-screen': label,
+			}
+			const flag =
+				target === 'audience-output'
+					? 'audience'
+					: target === 'test-screen'
+						? 'testScreen'
+						: target === 'syphon'
+							? 'syphon'
+							: 'syphonPrompter'
 			return (['toggle', 'on', 'off'] as const).map((mode) =>
 				add(
 					`${target}_${mode}`,
 					`${target}: ${mode}`,
-					label + (mode === 'toggle' ? '' : `\n${mode === 'on' ? (ru ? 'ВКЛ' : 'ON') : ru ? 'ВЫКЛ' : 'OFF'}`),
+					labels[target] + (mode === 'toggle' ? '' : `\n${mode === 'on' ? (ru ? 'ВКЛ' : 'ON') : ru ? 'ВЫКЛ' : 'OFF'}`),
 					[a('output', { target, mode })],
 					[
 						{ feedbackId: 'output_active', options: { target: flag }, style: { bgcolor: C.greenBg } },
-						...(target === 'syphon'
-							? [{ feedbackId: 'syphon_warning' as const, options: {}, style: { bgcolor: C.amberBg } }]
+						...(flag === 'syphon' || flag === 'syphonPrompter'
+							? [
+									{
+										feedbackId: 'syphon_warning' as const,
+										options: { target: flag } as const,
+										style: { bgcolor: C.amberBg },
+									},
+								]
 							: []),
 					],
 				),
@@ -439,6 +465,45 @@ export function UpdatePresets(self: ModuleInstance): void {
 				[a('omt_output', { target, mode: 'toggle' })],
 				[{ feedbackId: 'omt_output_on', options: { target }, style: { bgcolor: C.greenBg } }],
 			),
+		),
+	]
+	const ndi = [
+		...NETWORK_OUTPUTS.flatMap((target) =>
+			ON_OFF.map((mode) => {
+				const output =
+					target === 'program'
+						? ru
+							? 'ЗАЛ'
+							: 'AUDIENCE'
+						: target === 'timer'
+							? ru
+								? 'ТАЙМЕР'
+								: 'TIMER'
+							: ru
+								? 'СУФЛЁР'
+								: 'PROMPTER'
+				const suffix = mode === 'toggle' ? '' : mode === 'on' ? (ru ? '\nВКЛ' : '\nON') : ru ? '\nВЫКЛ' : '\nOFF'
+				return add(
+					`ndi_${target}_${mode}`,
+					`NDI ${target}: ${mode}`,
+					`NDI\n${output}${suffix}`,
+					[a('ndi_output', { target, mode })],
+					[
+						{ feedbackId: 'ndi_output_state', options: { target, state: 'on' }, style: { bgcolor: C.greenBg } },
+						{ feedbackId: 'ndi_output_state', options: { target, state: 'error' }, style: { bgcolor: C.amberBg } },
+					],
+				)
+			}),
+		),
+		add(
+			'ndi_audience_tally',
+			'NDI audience tally and receiver count',
+			`NDI ${ru ? 'ЗАЛ' : 'AUDIENCE'}\n${v('ndi_program_receivers')}`,
+			[],
+			[
+				{ feedbackId: 'ndi_program_tally', options: { state: 'program' }, style: { bgcolor: C.redBg } },
+				{ feedbackId: 'ndi_program_tally', options: { state: 'preview' }, style: { bgcolor: C.greenBg } },
+			],
 		),
 	]
 	const takeControls = [
@@ -538,11 +603,21 @@ export function UpdatePresets(self: ModuleInstance): void {
 				group('timer_mode', t.gTimerMode, timerMode),
 			],
 		},
+		{ id: 'ndi', name: 'NDI', definitions: ndi },
 		{ id: 'audience_timer', name: ru ? 'Таймер зала' : 'Hall timer', definitions: hall },
 		{ id: 'program', name: t.sProgram, definitions: program },
 		{ id: 'stream', name: t.sStream, definitions: stream },
 		{ id: 'omt', name: t.sOmt, definitions: omt },
 		{ id: 'video', name: t.sVideo, definitions: video },
+		{
+			id: 'audio_player',
+			name: ru ? 'Аудиоплеер' : 'Audio player',
+			definitions: ['play', 'pause', 'stop', 'mute', 'pad/1', 'pad/2', 'pad/3', 'pad/4'].map((cmd, index) => {
+				const en = ['Play', 'Pause', 'Stop', 'Mute', 'Pad 1', 'Pad 2', 'Pad 3', 'Pad 4'][index]
+				const label = ru ? ['Пуск', 'Пауза', 'Стоп', 'Звук', 'Пэд 1', 'Пэд 2', 'Пэд 3', 'Пэд 4'][index] : en
+				return add(`audio_player_${cmd.replace('/', '_')}`, en, label, [a('audio_player', { cmd })])
+			}),
+		},
 		{
 			id: 'playlist',
 			name: t.sPlaylist,

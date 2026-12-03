@@ -1,6 +1,7 @@
 import type { AppState, Role } from '../../shared/types'
 import type { AudienceTimerState } from '../../shared/audience-timer'
 import { remainingMs } from './timer'
+import type { ProgramAudioTap } from './program-audio-capture'
 import { shouldMuteMix } from './video'
 
 export type TimerCue = 'tick' | 'gong'
@@ -58,7 +59,7 @@ export class ProgramTimerAudio {
   private routing: Promise<void> = Promise.resolve()
   private muted = true
 
-  constructor(private role: Role) {}
+  constructor(private role: Role, private tap?: ProgramAudioTap) {}
 
   update(state: AppState): void {
     const cues = this.tracker.update(state.audienceTimer)
@@ -70,6 +71,7 @@ export class ProgramTimerAudio {
       this.output = this.context.createGain()
       this.output.gain.value = 0
       this.output.connect(this.context.destination)
+      this.tap?.(this.output)
     }
     const context = this.context
     if (!context || !this.output) return

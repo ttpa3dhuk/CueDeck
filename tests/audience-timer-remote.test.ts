@@ -8,6 +8,8 @@ import { audienceTimerStatus, companionOfflineVars, companionVars, type Companio
 const hall = () => createAudienceTimer({ durationMs: 90_000, loop: true, tickEnabled: true, gongEnabled: true })
 const state = (): CompanionStateView => ({
   projectPath: null, audienceOutputEnabled: true, testScreen: { manual: false, automatic: false }, syphon: initialState().syphon,
+  ndi: initialState().ndi,
+  syphonPrompter: initialState().syphonPrompter,
   audienceTimer: hall(),
   timer: { durationMs: 600_000, elapsedMs: 0, startedAt: null, running: false, cycles: 0 },
   timerMode: 'countdown', timerPosition: 'top-right', timerPresets: [5, 10, 15], speakerMsgPresets: [],

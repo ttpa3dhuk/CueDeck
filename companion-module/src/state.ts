@@ -7,6 +7,11 @@
  * кнопках и без текстов пресетов.
  */
 
+import { NETWORK_OUTPUTS } from './commands.js'
+
+type NetworkOutput = (typeof NETWORK_OUTPUTS)[number]
+type GpuOutput = { enabled: boolean; state: string; name: string; reason: string | null }
+
 export interface CueDeckState {
 	ok: boolean
 	app: string
@@ -82,12 +87,26 @@ export interface CueDeckState {
 			{ on: boolean; enabled?: boolean; state?: string; receivers: number; program: boolean; preview: boolean }
 		>
 	>
+	ndi?: Partial<
+		Record<
+			NetworkOutput,
+			{
+				on: boolean
+				enabled: boolean
+				state: string
+				receivers: number
+				program: boolean
+				preview: boolean
+			}
+		>
+	>
 	/** Язык интерфейса CueDeck: по нему выбирается язык кнопок в режиме «Auto». Старые версии его не отдают. */
 	lang?: 'ru' | 'en'
 	outputs?: {
 		audience: boolean
 		testScreen: boolean
-		syphon: { enabled: boolean; state: string; name: string; reason: string | null }
+		syphon: GpuOutput
+		syphonPrompter?: GpuOutput
 	}
 	project?: { name: string | null; saved: boolean }
 }
@@ -168,11 +187,17 @@ export function variableNames(s: CueDeckState | null): Record<string, string> {
 		audience_output: 'Audience window is enabled',
 		test_screen: 'Test screen is enabled',
 		syphon_enabled: 'Syphon / Spout is requested',
+		syphon_prompter_state: 'Actual Syphon / Spout prompter state',
+		ndi_program_tally: 'NDI audience tally: program / preview / empty',
 		syphon_state: 'Actual Syphon / Spout state: on, off, blocked, error',
 		project_saved: 'Project has a filename and can be saved remotely',
 		project_name: 'Named project filename',
 		omt_timer_on: 'OMT timer output is on',
 		omt_prompter_on: 'OMT prompter output is on',
+	}
+	for (const id of NETWORK_OUTPUTS) {
+		out[`ndi_${id}_state`] = `NDI ${id} runtime state: off / on / error`
+		out[`ndi_${id}_receivers`] = `Receivers watching the NDI ${id} output`
 	}
 	for (let i = 1; i <= speakerCount(s); i++) out[`speaker_${i}`] = `Playlist entry ${i}: name`
 	const p = presetCounts(s)
@@ -269,10 +294,23 @@ export function variableValues(s: CueDeckState | null): Record<string, VarValue>
 		test_screen: s.outputs?.testScreen ?? false,
 		syphon_enabled: s.outputs?.syphon.enabled ?? false,
 		syphon_state: s.outputs?.syphon.state ?? '',
+		syphon_prompter_state: s.outputs?.syphonPrompter?.state ?? '',
+		ndi_program_tally: s.ndi?.program?.on
+			? s.ndi.program.program
+				? 'program'
+				: s.ndi.program.preview
+					? 'preview'
+					: ''
+			: '',
 		project_saved: s.project?.saved ?? false,
 		project_name: s.project?.name ?? '',
 		omt_timer_on: s.omt?.timer?.on ?? false,
 		omt_prompter_on: s.omt?.prompter?.on ?? false,
+	}
+	for (const id of NETWORK_OUTPUTS) {
+		const output = s.ndi?.[id]
+		v[`ndi_${id}_state`] = output?.state ?? ''
+		v[`ndi_${id}_receivers`] = output ? (output.on ? output.receivers : 0) : ''
 	}
 	for (let i = 1; i <= speakerCount(s); i++) v[`speaker_${i}`] = shortName(s.playlist.names?.[i - 1])
 	const p = presetCounts(s)

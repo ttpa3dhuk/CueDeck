@@ -51,6 +51,27 @@ const api: PresenterApi = {
     describe: (id, page) => ipcRenderer.invoke('pdf-frames:describe', id, page),
     stats: () => ipcRenderer.invoke('pdf-frames:stats'),
   },
+  audioPlayer: {
+    sendMix: mix => ipcRenderer.send('audio-player:mix', mix),
+    getMix: () => ipcRenderer.invoke('audio-player:get-mix'),
+    onMix: cb => {
+      const listener = (_event: Electron.IpcRendererEvent, mix: import('../shared/audio-file.js').AudioPlayerMix) => cb(mix)
+      ipcRenderer.on('audio-player:mix', listener)
+      return () => ipcRenderer.removeListener('audio-player:mix', listener)
+    },
+    reportLevel: level => ipcRenderer.send('audio-player:level', level),
+    onLevel: cb => {
+      const listener = (_event: Electron.IpcRendererEvent, level: number) => cb(level)
+      ipcRenderer.on('audio-player:level', listener)
+      return () => ipcRenderer.removeListener('audio-player:level', listener)
+    },
+    setFiles: (projectPath, files) => ipcRenderer.invoke('audio-player:set-files', projectPath, files),
+    onCommand: cb => {
+      const listener = (_event: Electron.IpcRendererEvent, command: import('../shared/audio-player-command.js').AudioPlayerCommand) => cb(command)
+      ipcRenderer.on('audio-player:command', listener)
+      return () => ipcRenderer.removeListener('audio-player:command', listener)
+    },
+  },
   gpuMirror: { ready: result => ipcRenderer.send('gpu-view:ready', result) },
   programMirror: {
     available: () => ipcRenderer.invoke('program-mirror:available'),
@@ -70,6 +91,7 @@ const api: PresenterApi = {
       return () => ipcRenderer.removeListener('state:full', listener)
     },
   },
+  setStandaloneFit: (deck, fit) => ipcRenderer.invoke('media:set-standalone-fit', deck, fit),
   pdf: {
     openDialog: () => ipcRenderer.invoke('pdf:open-dialog'),
     openPath: (path) => ipcRenderer.invoke('pdf:open-path', path),
@@ -384,6 +406,7 @@ const api: PresenterApi = {
     restoreBackup: () => ipcRenderer.invoke('session:restore-backup'),
   },
   fonts: {
+    google: (path, name, install) => ipcRenderer.invoke('fonts:google', path, name, install),
     info: () => ipcRenderer.invoke('fonts:info'),
     add: () => ipcRenderer.invoke('fonts:add'),
     remove: () => ipcRenderer.invoke('fonts:remove'),
@@ -453,6 +476,12 @@ const api: PresenterApi = {
     },
   },
   streamEnc: {
+    sendProgramAudio: data => ipcRenderer.send('stream-enc:program-audio-pcm', data),
+    onProgramAudio: cb => {
+      const listener = (_event: Electron.IpcRendererEvent, data: Float32Array) => cb(data)
+      ipcRenderer.on('stream-enc:program-audio-pcm', listener)
+      return () => ipcRenderer.removeListener('stream-enc:program-audio-pcm', listener)
+    },
     init: () => ipcRenderer.invoke('stream-enc:init'),
     onSettings: (cb) => {
       const listener = (_e: Electron.IpcRendererEvent, s: StreamSettings) => cb(s)

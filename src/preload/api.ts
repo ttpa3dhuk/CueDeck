@@ -100,6 +100,15 @@ export type {
 export type Unsubscribe = () => void
 
 export interface PresenterApi {
+  audioPlayer: {
+    sendMix(mix: import('../shared/audio-file.js').AudioPlayerMix): void
+    getMix(): Promise<import('../shared/audio-file.js').AudioPlayerMix | null>
+    onMix(cb: (mix: import('../shared/audio-file.js').AudioPlayerMix) => void): Unsubscribe
+    reportLevel(level: number): void
+    onLevel(cb: (level: number) => void): Unsubscribe
+    setFiles(projectPath: string | null, files: import('../shared/audio-file.js').AudioPlayerFiles): Promise<boolean>
+    onCommand(cb: (command: import('../shared/audio-player-command.js').AudioPlayerCommand) => void): Unsubscribe
+  }
   pdfFrames: import('../shared/pdf-frames').PdfFramesApi
   programOverlay: {
     set(config: import('../shared/program-overlay').ProgramOverlayConfig): Promise<void>
@@ -134,6 +143,7 @@ export interface PresenterApi {
     onPatch(cb: (patch: Partial<AppState>) => void): Unsubscribe
     onFull(cb: (full: AppState) => void): Unsubscribe
   }
+  setStandaloneFit(deck: 'program' | 'preview', fit: LiveFit): Promise<void>
   pdf: {
     openDialog(): Promise<OpenPdfResult>
     openPath(path: string): Promise<OpenPdfResult>
@@ -438,6 +448,7 @@ export interface PresenterApi {
     restoreBackup(): Promise<OpenPdfResult & { cancelled?: boolean }>
   }
   fonts: {
+    google(path: string, name: string, install: boolean): Promise<{ found: boolean; added?: number }>
     info(): Promise<{ supported: boolean; added: number }>
     /** Выбрать папку/файлы шрифтов и поставить для текущего пользователя (мак, Windows). */
     add(): Promise<{ ok: boolean; cancelled?: boolean; added?: number; skipped?: number; failed?: string[]; found?: number; error?: string }>
@@ -516,6 +527,8 @@ export interface PresenterApi {
   }
   /** Только для скрытого окна-кодировщика трансляции. */
   streamEnc: {
+    sendProgramAudio(data: Float32Array): void
+    onProgramAudio(cb: (data: Float32Array) => void): Unsubscribe
     init(): Promise<StreamSettings>
     onSettings(cb: (s: StreamSettings) => void): Unsubscribe
     /** Площадка (пере)подключилась — нужен ключевой кадр вне очереди. */

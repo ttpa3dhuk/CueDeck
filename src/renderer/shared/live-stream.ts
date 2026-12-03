@@ -22,6 +22,7 @@
 
 import { cropWindowStream } from './window-crop'
 import { OmtStream } from './omt-stream'
+import type { ProgramAudioTap } from './program-audio-capture'
 import { LiveAudio } from './live-audio'
 import { parseLiveUri, normalizeWindowCrop } from '../../shared/live'
 import { t } from '../../shared/i18n'
@@ -648,7 +649,7 @@ export class LiveMeter {
 
 export class LiveView {
   private shownStream: MediaStream | null = null
-  private audio = new LiveAudio()
+  private audio: LiveAudio
   private directAudio = false
 
   /** Измеренная частота кадров (не заявленная) — считаем по факту доставки. */
@@ -660,7 +661,9 @@ export class LiveView {
   constructor(
     private el: HTMLVideoElement,
     private pool: LivePool,
+    tap?: ProgramAudioTap,
   ) {
+    this.audio = new LiveAudio(tap)
     this.scheduleFrameCount()
   }
 

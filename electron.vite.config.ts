@@ -15,7 +15,8 @@ export default defineConfig({
   preload: {
     build: {
       rollupOptions: {
-        input: { index: resolve(__dirname, 'src/preload/index.ts'), 'pdf-owner': resolve(__dirname, 'src/preload/pdf-owner.ts') },
+        input: { index: resolve(__dirname, 'src/preload/index.ts'), 'pdf-owner': resolve(__dirname, 'src/preload/pdf-owner.ts'),
+          'network-video': resolve(__dirname, 'src/preload/network-video.ts') },
         output: {
           format: 'cjs',
           entryFileNames: '[name].cjs',
@@ -35,6 +36,7 @@ export default defineConfig({
           stream: resolve(__dirname, 'src/renderer/stream/index.html'),
           overlay: resolve(__dirname, 'src/renderer/overlay/index.html'),
           'omt-audio': resolve(__dirname, 'src/renderer/omt-audio/index.html'),
+          'network-video': resolve(__dirname, 'src/renderer/network-video/index.html'),
         },
       },
     },

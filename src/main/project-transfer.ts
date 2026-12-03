@@ -1,3 +1,4 @@
+import { audioPlayerFiles, type AudioPlayerFiles } from '../shared/audio-file.js'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { access, copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -41,17 +42,19 @@ export async function transferProject(opts: {
   name: string
   playlist: PlaylistEntry[]
   playlistFolders?: PlaylistFolder[]
+  audioPlayerFiles?: AudioPlayerFiles
   keyVisualPath: string | null
   prepare(source: string, target: string, directory: string): Promise<TransferFile[]>
   progress(status: ProjectTransferStatus): void
 }): Promise<{ path: string; copied: number }> {
-  const snapshot = structuredClone({ playlist: opts.playlist, playlistFolders: opts.playlistFolders ?? [], keyVisualPath: opts.keyVisualPath, audienceTimer: opts.audienceTimer, programOverlay: opts.programOverlay })
+  const snapshot = structuredClone({ audioPlayerFiles: opts.audioPlayerFiles, playlist: opts.playlist, playlistFolders: opts.playlistFolders ?? [], keyVisualPath: opts.keyVisualPath, audienceTimer: opts.audienceTimer, programOverlay: opts.programOverlay })
   const sources = new Set<string>()
   for (const entry of snapshot.playlist) {
     if (entry.kind === 'live') continue
     if (entry.kind === 'list') for (const item of entry.items ?? []) sources.add(item.path)
     else sources.add(entry.filePath)
   }
+  for (const file of [...(snapshot.audioPlayerFiles?.queue ?? []), ...(snapshot.audioPlayerFiles?.pads ?? [])]) if (file) sources.add(file)
   if (snapshot.keyVisualPath) sources.add(snapshot.keyVisualPath)
   if (snapshot.programOverlay?.path) sources.add(snapshot.programOverlay.path)
   // Notes are small and edited by the operator: freeze them before the slow copy.
@@ -108,8 +111,10 @@ export async function transferProject(opts: {
     }
     const projectFile = `${opts.name}.${PROJECT_EXTENSION}`
     const stagedProject = join(stage, projectFile)
-    await saveProjectFile(stagedProject, { playlist, playlistFolders: snapshot.playlistFolders, keyVisualPath, audienceTimer: snapshot.audienceTimer, programOverlay: overlay })
+    const audio = audioPlayerFiles(snapshot.audioPlayerFiles, source => copies.get(source)!)
+    await saveProjectFile(stagedProject, { playlist, audioPlayerFiles: audio, playlistFolders: snapshot.playlistFolders, keyVisualPath, audienceTimer: snapshot.audienceTimer, programOverlay: overlay })
     const loaded = await loadProjectFile(stagedProject)
+    if (JSON.stringify(loaded.audioPlayerFiles) !== JSON.stringify(audio)) throw new Error(t('Проверка файла проекта не прошла'))
     if (overlay && JSON.stringify(loaded.programOverlay) !== JSON.stringify(overlay)) throw new Error(t('Проверка файла проекта не прошла'))
     if (snapshot.audienceTimer && JSON.stringify(loaded.audienceTimer) !== JSON.stringify(audienceTimerConfig(snapshot.audienceTimer))) {
       throw new Error(t('Проверка файла проекта не прошла'))

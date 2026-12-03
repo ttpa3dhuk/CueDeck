@@ -48,11 +48,11 @@ PATH=/opt/homebrew/bin:$PATH corepack yarn package
 
 Получится `cuedeck-cuedeck-<версия>.tgz`. Версия берётся из `package.json`. Проверка по правилам Bitfocus — `corepack yarn check`.
 
-> Пустой `yarn.lock` в папке нужен: без него yarn считает модуль частью проекта CueDeck и отказывается ставить.
+> У модуля свой `yarn.lock`. Запускайте команды Yarn из `companion-module/`.
 
 ### Поставить в Companion без каталога
 
-**Скачать:** [модуль CueDeck 0.4.2 (.tgz)](https://github.com/ttpa3dhuk/CueDeck/releases/download/v0.15.0/cuedeck-cuedeck-0.4.2.tgz). Пакет приложен к релизу CueDeck 0.15.0. Для готовых страниц `.companionconfig` и их установки есть [отдельная инструкция](../companion/README.md#где-взять-файлы).
+**Скачать модуль** [CueDeck 0.5.1 (.tgz)](https://github.com/ttpa3dhuk/CueDeck/releases/download/v0.18.0/cuedeck-cuedeck-0.5.1.tgz). Пакет приложен к релизу CueDeck 0.18.0. Для сборки модуля 0.5.1 используйте команды выше. Его кнопки NDI и Syphon/Spout для суфлёра требуют сборку CueDeck, где эти команды есть в «Настройки → Внешнее управление → Список команд…». Для готовых страниц `.companionconfig` и их установки есть [отдельная инструкция](../companion/README.md).
 
 Companion → **Modules** → **Import module package** → выбрать `.tgz`. Потом **Connections** → **+ Add connection** → CueDeck. Так же модуль можно отдавать клиентам, пока он не в каталоге.
 

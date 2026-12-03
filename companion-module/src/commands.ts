@@ -13,7 +13,9 @@ export interface Command {
 	value?: string
 }
 
+export const NETWORK_OUTPUTS = ['program', 'timer', 'prompter'] as const
 export const ON_OFF = ['toggle', 'on', 'off'] as const
+export const AUDIO_PLAYER_CMDS = ['play', 'pause', 'stop', 'mute', 'pad/1', 'pad/2', 'pad/3', 'pad/4'] as const
 export const VIDEO_CMDS = ['toggle', 'play', 'pause', 'restart', 'stop'] as const
 export const PREVIEW_CMDS = ['next', 'prev', 'clear', 'video_toggle'] as const
 export const TIMER_CMDS = ['toggle', 'start', 'pause', 'reset', 'restart', 'fullscreen'] as const
@@ -77,11 +79,12 @@ export function commandFor(actionId: string, o: Options): Command | null {
 			return { path: 'take/slide-mode', value: oneOf(['from-start', 'from-current'] as const, o.mode, 'from-start') }
 		case 'output':
 			return {
-				path: `${oneOf(['syphon', 'audience-output', 'test-screen'] as const, o.target, 'audience-output')}/${oneOf(ON_OFF, o.mode, 'toggle')}`,
+				path: `${oneOf(['syphon', 'syphon-prompter', 'audience-output', 'test-screen'] as const, o.target, 'audience-output')}/${oneOf(ON_OFF, o.mode, 'toggle')}`,
 			}
 		case 'omt_output':
+		case 'ndi_output':
 			return {
-				path: `omt/${oneOf(['timer', 'program', 'prompter'] as const, o.target, 'program')}/${oneOf(ON_OFF, o.mode, 'toggle')}`,
+				path: `${actionId === 'ndi_output' ? 'ndi' : 'omt'}/${oneOf(NETWORK_OUTPUTS, o.target, 'program')}/${oneOf(ON_OFF, o.mode, 'toggle')}`,
 			}
 		case 'project_save':
 			return { path: 'project/save' }
@@ -90,13 +93,17 @@ export function commandFor(actionId: string, o: Options): Command | null {
 		case 'stream':
 			return { path: `stream/${oneOf(ON_OFF, o.mode, 'toggle')}` }
 
+		case 'audio_player':
+			return { path: `audio-player/${oneOf(AUDIO_PLAYER_CMDS, o.cmd, 'play')}` }
 		case 'video': {
 			const cmd = oneOf(VIDEO_CMDS, o.cmd, 'toggle')
 			return { path: `video/${cmd}` }
 		}
+		case 'preview_video_seek':
 		case 'video_seek': {
 			const sec = str(o.seconds) || '10'
-			return { path: o.direction === 'back' ? 'video/back' : 'video/forward', value: sec }
+			const target = actionId === 'preview_video_seek' ? 'preview/video' : 'video'
+			return { path: `${target}/${o.direction === 'back' ? 'back' : 'forward'}`, value: sec }
 		}
 		case 'video_mute':
 			return { path: `video/mute/${oneOf(ON_OFF, o.mode, 'toggle')}` }

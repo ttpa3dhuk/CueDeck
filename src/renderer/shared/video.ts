@@ -1,5 +1,6 @@
 import { programAudioCaptured } from '../../shared/program-source.js'
 import type { AppState, FileKind, Layout, Role, SlideMedia, SlideMediaRect, VideoState } from '../../preload/api'
+import { fittedBox } from './element-box'
 import { syncProgramMirror } from './program-mirror'
 import { FADE_MAX_MS } from '../../shared/take-transition'
 import { clampVideoPosition, normalizeVideoRange, RANGE_EPSILON } from '../../shared/video-range'
@@ -139,11 +140,11 @@ export function placeSlideOverlay(
   // A constrained canvas box can be wider than its object-fit:contain image.
   // Position video over the actual PDF pixels, excluding the letterbox.
   const backing = canvas as HTMLCanvasElement
-  const aspect = backing.width > 0 && backing.height > 0 ? backing.width / backing.height : w / h
-  const visibleW = Math.min(w, h * aspect), visibleH = visibleW / aspect
-  const g = slideOverlayGeometry(rect, crop, visibleW, visibleH)
-  el.style.left = `${canvas.offsetLeft + (w - visibleW) / 2 + g.x}px`
-  el.style.top = `${canvas.offsetTop + (h - visibleH) / 2 + g.y}px`
+  const box = fittedBox({ left: canvas.offsetLeft, top: canvas.offsetTop, width: w, height: h },
+    backing.width, backing.height, getComputedStyle(canvas).objectFit)
+  const g = slideOverlayGeometry(rect, crop, box.width, box.height)
+  el.style.left = `${box.left + g.x}px`
+  el.style.top = `${box.top + g.y}px`
   el.style.width = `${g.width}px`
   el.style.height = `${g.height}px`
   el.style.clipPath = `inset(${g.clip.map((n) => `${n}px`).join(' ')})`

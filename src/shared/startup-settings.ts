@@ -15,6 +15,7 @@ export interface SessionCheckpoint {
   programOverlay?: AppState['programOverlay']
   playlist: AppState['playlist']
   playlistFolders: AppState['playlistFolders']
+  audioPlayerFiles?: import('./audio-file.js').AudioPlayerFiles
   keyVisualPath: string | null
   projectPath: string | null
   program: { path: string | null; playlistId: string | null; slide: number; video: VideoState; sourceMuted?: boolean }
@@ -34,6 +35,7 @@ export function sessionCheckpoint(state: AppState, now = Date.now()): SessionChe
   return {
     playlist: state.playlist, playlistFolders: state.playlistFolders,
     ...(state.programOverlay ? { programOverlay: state.programOverlay } : {}),
+    audioPlayerFiles: state.audioPlayerFiles,
     keyVisualPath: state.keyVisualPath, projectPath: state.projectPath,
     program: { path: state.pdfPath, playlistId: state.currentPlaylistId, slide: state.currentSlide, video: pausedVideo(state.video, now), sourceMuted: state.sourceMuted === true },
     preview: { path: state.preview.path, playlistId: state.preview.playlistId, slide: state.preview.currentSlide, video: pausedVideo(state.preview.video, now), sourceMuted: state.preview.sourceMuted === true },

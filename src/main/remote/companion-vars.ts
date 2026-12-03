@@ -72,6 +72,13 @@ export const COMPANION_VARS = {
   cuedeck_omt_program: 'vMix держит «Зал» в эфире (красная лампа OMT): 1 / 0',
   cuedeck_omt_preview: 'vMix держит «Зал» в превью (зелёная лампа OMT): 1 / 0',
   cuedeck_omt_receivers: 'Сколько получателей забирают «Зал» по OMT: 2',
+  cuedeck_syphon_prompter_state: 'Состояние Syphon / Spout «Суфлёр»',
+  cuedeck_ndi_timer_state: 'Состояние NDI «Таймер»: off / on / error',
+  cuedeck_ndi_program_state: 'Состояние NDI «Зал»: off / on / error',
+  cuedeck_ndi_prompter_state: 'Состояние NDI «Суфлёр»: off / on / error',
+  cuedeck_ndi_program_program: 'Получатель NDI держит «Зал» в эфире: 1 / 0',
+  cuedeck_ndi_program_preview: 'Получатель NDI держит «Зал» в превью: 1 / 0',
+  cuedeck_ndi_program_receivers: 'Сколько получателей смотрят «Зал» по NDI',
 } as const
 
 export type CompanionVarName = keyof typeof COMPANION_VARS
@@ -133,6 +140,13 @@ export const COMPANION_VARS_EN: Record<CompanionVarName, string> = {
   cuedeck_omt_program: 'vMix has the Program output on air (red OMT lamp): 1 / 0',
   cuedeck_omt_preview: 'vMix has the Program output in preview (green OMT lamp): 1 / 0',
   cuedeck_omt_receivers: 'How many receivers are pulling the Program output over OMT: 2',
+  cuedeck_syphon_prompter_state: 'Syphon / Spout prompter state',
+  cuedeck_ndi_timer_state: 'NDI timer state: off / on / error',
+  cuedeck_ndi_program_state: 'NDI audience state: off / on / error',
+  cuedeck_ndi_prompter_state: 'NDI prompter state: off / on / error',
+  cuedeck_ndi_program_program: 'An NDI receiver has the audience output on air: 1 / 0',
+  cuedeck_ndi_program_preview: 'An NDI receiver has the audience output in preview: 1 / 0',
+  cuedeck_ndi_program_receivers: 'Number of receivers watching the NDI audience output',
 }
 export type CompanionVars = Record<CompanionVarName, string>
 
@@ -178,6 +192,8 @@ export function companionVars(s: CompanionStateView, now: number, videoPosSec: n
   const dur = s.video.durationSec
   const next = neighbour(s, 1)
   // Лампа OMT — только выход «Зал»; tally горит, пока выход включён.
+  const ndi = s.ndi.outputs.program
+  const ndiOn = ndi.state === 'on'
   const omt = s.omt.outputs.program
   const omtOn = omt.state === 'on'
   // Минуты пресета строкой; нет такого пресета — пусто (на кнопке будет «—»).
@@ -244,12 +260,26 @@ export function companionVars(s: CompanionStateView, now: number, videoPosSec: n
     cuedeck_omt_program: flag(omtOn && omt.program),
     cuedeck_omt_preview: flag(omtOn && omt.preview),
     cuedeck_omt_receivers: String(omt.receivers),
+    cuedeck_syphon_prompter_state: s.syphonPrompter.state,
+    cuedeck_ndi_timer_state: s.ndi.outputs.timer.state,
+    cuedeck_ndi_program_state: ndi.state,
+    cuedeck_ndi_prompter_state: s.ndi.outputs.prompter.state,
+    cuedeck_ndi_program_program: flag(ndiOn && ndi.program),
+    cuedeck_ndi_program_preview: flag(ndiOn && ndi.preview),
+    cuedeck_ndi_program_receivers: String(ndiOn ? ndi.receivers : 0),
   }
 }
 
 /** Что отправить, когда CueDeck закрывается: кнопки не должны врать старым временем. */
 export function companionOfflineVars(): Partial<CompanionVars> {
   return {
+    cuedeck_syphon_prompter_state: 'off',
+    cuedeck_ndi_timer_state: 'off',
+    cuedeck_ndi_program_state: 'off',
+    cuedeck_ndi_prompter_state: 'off',
+    cuedeck_ndi_program_program: '0',
+    cuedeck_ndi_program_preview: '0',
+    cuedeck_ndi_program_receivers: '0',
     cuedeck_omt_prompter_on: '0',
     cuedeck_omt_timer_on: '0',
     cuedeck_video_loop: '0', cuedeck_audience_output: '0', cuedeck_test_screen: '0', cuedeck_syphon_enabled: '0', cuedeck_syphon_state: 'off',

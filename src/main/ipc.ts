@@ -1,3 +1,5 @@
+import { audioPlayerFiles, AUDIO_FILE_EXTENSIONS, isAudioFile, type AudioPlayerMix } from '../shared/audio-file.js'
+import { isAudioPlayerCommand } from '../shared/audio-player-command.js'
 import { activeLinkBackdrop } from '../shared/slide-link-backdrop.js'
 import { slidePosition } from '../shared/slide-numbering'
 import { readDeckFile } from './pdf-source.js'
@@ -9,7 +11,7 @@ import { hasLastSession, listSessionBackups } from './session-files.js'
 import { timerFont } from '../shared/timer-font.js'
 import { timerAdjustments } from '../shared/timer-controls.js'
 import { materialTakeTimer, sanitizeMaterialSettings, validMaterialDuration } from '../shared/material-settings.js'
-import { setMaterialSettings } from './display-mapping.js'
+import { getPptxBackend, setMaterialSettings, setPptxBackend as savePptxBackend } from './display-mapping.js'
 import { initialSlideVideo, slideAudioAdvancePatch } from '../shared/slide-video.js'
 import { startSlideTrigger } from '../shared/slide-triggers.js'
 import { slideNavigationPatch, slideVideoLinkPatch, sanitizeSlideFadeMs } from '../shared/slide-transition.js'
@@ -51,7 +53,7 @@ import { VideoInOutController } from './video-inout.js'
 import { VideoBoundaryScheduler } from './video-boundary.js'
 import { autoVideoIdentity, autoVideoStillTargets, autoVideoTarget } from '../shared/video-auto-advance.js'
 import { registerVideoInOutIpc } from './video-inout-ipc.js'
-import { app, dialog, globalShortcut, ipcMain, screen, shell } from 'electron'
+import { app, dialog, globalShortcut, ipcMain, net, screen, shell } from 'electron'
 import { homedir } from 'node:os'
 import { access, copyFile, mkdir, readFile, rm, stat } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
@@ -139,13 +141,14 @@ import { cachedPdfPathFor, findSoffice, LibreOfficeMissingError, recheckSoffice,
 import { beginProjectTransfer, endProjectTransfer, isProjectTransferRunning, transferProject } from './project-transfer.js'
 import { runPptxWork } from './pptx-work.js'
 import { presentationNotesPath } from './presentation-notes-path.js'
-import { preparePresentation, PreparationError, cancelPresentationPreparations, cancelPresentationPreparation, onPreparationStatus, getPptxBackend, setPptxBackend } from './presentation-preparation.js'
+import { preparePresentation, PreparationError, cancelPresentationPreparations, cancelPresentationPreparation, onPreparationStatus, setPptxBackend } from './presentation-preparation.js'
 import { isPresentationBackend, playlistPptxBackend, type PresentationBackend } from '../shared/presentation-preparation.js'
 import { PreparationUiState } from './preparation-ui-state.js'
 import type { ProjectTransferStatus } from '../shared/types.js'
 import { clearLocalCache, exportProjectCache, localCacheStats, localPptxCacheDir } from './project-cache.js'
 import { log, setRecoveryStager } from './diag.js'
 import { adjustPatch } from '../renderer/shared/timer.js'
+import { findGoogleFont, withGoogleFontFiles } from './google-fonts.js'
 import { addFonts, addedFontsCount, removeAddedFonts, type FontHooks } from './user-fonts.js'
 import { installWinFont, uninstallWinFont } from './win-fonts.js'
 import {
@@ -169,6 +172,7 @@ const ALL_SUPPORTED_EXTS = [
   ...PPTX_EXTS,
   ...IMAGE_EXTS,
   ...VIDEO_EXTS,
+  ...AUDIO_FILE_EXTENSIONS,
 ]
 
 const VIDEO_EXTS_ARR = [...VIDEO_EXTS]
@@ -180,6 +184,7 @@ const openDialogFilters = (): Electron.FileFilter[] => [
   { name: 'PDF', extensions: ['pdf'] },
   { name: 'PowerPoint / Keynote', extensions: ['pptx', 'ppt', 'odp', 'key'] },
   { name: t('Видео'), extensions: VIDEO_EXTS_ARR },
+  { name: t('Аудио'), extensions: AUDIO_FILE_EXTENSIONS },
   { name: t('Изображения'), extensions: IMAGE_EXTS_ARR },
 ]
 
@@ -194,7 +199,7 @@ export function kindOf(path: string): FileKind | null {
   if (PDF_EXTS.has(ext)) return 'pdf'
   if (IMAGE_EXTS.has(ext)) return 'image'
   if (PPTX_EXTS.has(ext)) return 'pptx'
-  if (VIDEO_EXTS.has(ext)) return 'video'
+  if (VIDEO_EXTS.has(ext) || isAudioFile(path)) return 'video'
   return null
 }
 
@@ -899,6 +904,7 @@ export async function saveProject(
     await saveProjectFile(target, {
       playlist: state.playlist,
       playlistFolders: state.playlistFolders,
+      audioPlayerFiles: state.audioPlayerFiles,
       keyVisualPath: state.keyVisualPath,
       audienceTimer: audienceTimerConfig(state.audienceTimer),
       programOverlay: state.programOverlay,
@@ -923,7 +929,13 @@ async function restoreLastSession(backupId?: string): Promise<OpenPdfResult & { 
     const folders = saved?.playlistFolders ?? getPlaylistFolders()
     const id = saved ? saved.program.playlistId : getCurrentPlaylistId()
     const path = saved ? saved.program.path : getLastPdfPath()
+    const projectPath = saved ? saved.projectPath : getProjectPath()
+    const savedAudio = saved?.audioPlayerFiles ?? (projectPath
+      ? await loadProjectFile(projectPath).then(project => project.audioPlayerFiles, () => undefined)
+      : undefined)
+    const audio = audioPlayerFiles(savedAudio)
     store.patch({ playlist: normalizeFolderPlaylist(playlist, folders), playlistFolders: folders,
+      audioPlayerFiles: audio,
       programOverlay: programOverlay(saved?.programOverlay),
       currentPlaylistId: id, keyVisualPath: saved ? saved.keyVisualPath : getKeyVisualPath(),
       projectPath: saved ? saved.projectPath : getProjectPath(), audienceTimer: createAudienceTimer(getAudienceTimer()) })
@@ -940,8 +952,9 @@ async function restoreLastSession(backupId?: string): Promise<OpenPdfResult & { 
     }
     if (!result.ok) return { ...result, hadSession: true }
     success = true
-    if (path || playlist.length || folders.length) store.patch({ recoveryStartup: false })
-    return { ...result, hadSession: Boolean(path || playlist.length || folders.length) }
+    const hadSession = Boolean(path || playlist.length || folders.length || audio.queue.length || audio.pads.some(Boolean))
+    if (hadSession) store.patch({ recoveryStartup: false })
+    return { ...result, hadSession }
   } finally {
     finishSessionRestore(success)
     if (success) preparationUi.background(store.get().playlist, store.get().projectPath)
@@ -950,6 +963,72 @@ async function restoreLastSession(backupId?: string): Promise<OpenPdfResult & { 
 }
 
 export function registerIpcHandlers(): void {
+  let audioMix: AudioPlayerMix | null = null
+  let audioMixSource: Electron.WebContents | undefined
+  function publishAudioMix(mix: AudioPlayerMix): void {
+    store.registeredWindow('audience')?.webContents.send('audio-player:mix', mix)
+  }
+  ipcMain.on('audio-player:mix', (event, mix: AudioPlayerMix) => {
+    const operator = getOperatorWindow()
+    if (!operator || event.sender !== operator.webContents || event.senderFrame !== operator.webContents.mainFrame) return
+    if (!mix || !Number.isFinite(mix.at) || typeof mix.muted !== 'boolean' || !Array.isArray(mix.voices) || mix.voices.length !== 5) return
+    const files = store.get().audioPlayerFiles
+    const allowed = new Set([...files.queue, ...files.pads])
+    const voices = mix.voices.map(voice => (
+      voice && allowed.has(voice.path) &&
+      Number.isFinite(voice.position) && voice.position >= 0 &&
+      Number.isFinite(voice.volume) && voice.volume >= 0 && voice.volume <= 1 &&
+      Number.isSafeInteger(voice.seek) &&
+      typeof voice.playing === 'boolean' && typeof voice.loop === 'boolean' ? voice : null
+    ))
+    if (audioMixSource !== event.sender) {
+      const source = event.sender
+      audioMixSource = source
+      const clear = () => {
+        if (audioMixSource !== source) return
+        audioMix = null
+        publishAudioMix({ at: Date.now(), muted: true, voices: Array(5).fill(null) })
+      }
+      source.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+        if (!isInPlace && isMainFrame) clear()
+      })
+      source.once('destroyed', () => {
+        clear()
+        if (audioMixSource === source) audioMixSource = undefined
+      })
+      source.on('render-process-gone', clear)
+    }
+    audioMix = { at: mix.at, muted: mix.muted, voices }
+    publishAudioMix(audioMix)
+  })
+  ipcMain.handle('audio-player:get-mix', event =>
+    event.sender === store.registeredWindow('audience')?.webContents && event.senderFrame === event.sender.mainFrame
+      ? audioMix : null,
+  )
+  ipcMain.on('audio-player:level', (event, level: number) => {
+    if (event.sender !== store.registeredWindow('audience')?.webContents ||
+        event.senderFrame !== event.sender.mainFrame || !Number.isFinite(level)) return
+    getOperatorWindow()?.webContents.send('audio-player:level', Math.min(1, Math.max(0, level)))
+  })
+
+  ipcMain.handle('audio-player:set-files', (event, path: string | null, raw: unknown) => {
+    if (event.sender !== getOperatorWindow()?.webContents) throw new Error('Operator window required')
+    assertSessionIdle()
+    if (path !== store.get().projectPath) return false
+    const files = audioPlayerFiles(raw)
+    if (files.queue.some(file => !isAbsolute(file)) || files.pads.some(file => file !== null && !isAbsolute(file))) return false
+    store.patch({ audioPlayerFiles: files })
+    flushSessionCheckpoint()
+    return true
+  })
+  ipcMain.handle('audio-player:command', (_event, command: unknown) => {
+    if (!isAudioPlayerCommand(command)) return { ok: false }
+    const operator = getOperatorWindow()
+    if (!operator || operator.isDestroyed()) return { ok: false, error: t('Окно оператора недоступно') }
+    operator.webContents.send('audio-player:command', command)
+    return { ok: true }
+  })
+
   void mobileClicker.setEnabled().catch(() => log.warn('mobile clicker: restore failed; saved link retained'))
   const requireOperator = (event: import('electron').IpcMainInvokeEvent): void => {
     if (event.sender !== getOperatorWindow()?.webContents || event.senderFrame !== getOperatorWindow()?.webContents.mainFrame)
@@ -974,7 +1053,7 @@ export function registerIpcHandlers(): void {
     const state = store.get()
     if (!state.projectPath) return
     await saveProjectFile(state.projectPath, { playlist: state.playlist, playlistFolders: state.playlistFolders,
-      keyVisualPath: state.keyVisualPath, audienceTimer: audienceTimerConfig(state.audienceTimer), programOverlay: state.programOverlay })
+      audioPlayerFiles: state.audioPlayerFiles, keyVisualPath: state.keyVisualPath, audienceTimer: audienceTimerConfig(state.audienceTimer), programOverlay: state.programOverlay })
   })
   ipcMain.handle('session:configure-startup', (event, raw: unknown) => {
     if (event.sender !== getOperatorWindow()?.webContents) throw new Error('Operator window required')
@@ -1009,6 +1088,16 @@ export function registerIpcHandlers(): void {
       persistPlaylist()
     }
   })
+  ipcMain.handle('media:set-standalone-fit', (event, deck: unknown, fit: unknown) => {
+    requireOperator(event)
+    if (fit !== 'contain' && fit !== 'cover' && fit !== 'fill') return
+    if (deck !== 'program' && deck !== 'preview') return
+    const state = store.get()
+    const path = deck === 'preview' ? state.preview.path : state.pdfPath
+    if (!path) return
+    store.patch({ standaloneContentFits: { ...state.standaloneContentFits, [path]: fit } })
+  })
+
   ipcMain.handle('pdf:open-dialog', async () => {
     const op = getOperatorWindow()
     const res = await dialog.showOpenDialog(op!, {
@@ -1852,7 +1941,7 @@ export function registerIpcHandlers(): void {
     const out: ListItem[] = []
     for (const p of paths) {
       const kind = kindOf(p)
-      if (kind !== 'image' && kind !== 'video') continue
+      if (kind !== 'image' && (kind !== 'video' || isAudioFile(p))) continue
       out.push({ path: p, fileName: basename(p), kind })
     }
     return out
@@ -2008,7 +2097,7 @@ export function registerIpcHandlers(): void {
       if (res.canceled || res.filePaths.length === 0) return false
       const picked = res.filePaths[0]
       const kind = kindOf(picked)
-      if (kind !== 'image' && kind !== 'video') return false
+      if (kind !== 'image' && (kind !== 'video' || isAudioFile(picked))) return false
       items[payload.index] = { path: picked, fileName: basename(picked), kind }
       store.patch({
         playlist: store.get().playlist.map((x) => (x.id === payload.id ? { ...x, items } : x)),
@@ -2194,7 +2283,8 @@ export function registerIpcHandlers(): void {
               speakerName: payload.speakerName ?? e.speakerName,
               durationMs:
                 typeof payload.durationMs === 'number' ? payload.durationMs : e.durationMs,
-              liveFit: payload.liveFit ?? e.liveFit,
+              liveFit: payload.liveFit === 'contain' || payload.liveFit === 'cover' || payload.liveFit === 'fill'
+                ? payload.liveFit : e.liveFit,
               loop: typeof payload.loop === 'boolean' ? payload.loop : e.loop,
               ...(typeof payload.slideFadeMs === 'number' && (e.kind === 'pdf' || e.kind === 'pptx')
                 ? { slideFadeMs: sanitizeSlideFadeMs(payload.slideFadeMs) } : {}),
@@ -2400,6 +2490,7 @@ export function registerIpcHandlers(): void {
     requireOperator(event)
     if (!isPresentationBackend(backend)) throw new Error('Invalid PPTX backend')
     if (backend === 'powerpoint-static' && !['darwin', 'win32'].includes(process.platform)) throw new Error('PowerPoint is unavailable on this platform')
+    savePptxBackend(backend)
     setPptxBackend(backend)
   })
   const pptxRebuildRequests = new Map<string, symbol>()
@@ -2528,6 +2619,18 @@ export function registerIpcHandlers(): void {
     process.platform === 'win32' ? { install: installWinFont, uninstall: uninstallWinFont } : {}
   const fontsList = (): string => join(app.getPath('userData'), 'added-fonts.json')
 
+  ipcMain.handle('fonts:google', async (event, path: unknown, name: unknown, install: boolean) => {
+    requireOperator(event)
+    if (typeof path !== 'string' || typeof name !== 'string' || !store.get().fontIssues[path]?.includes(name)) return { found: false }
+    const family = await findGoogleFont(name, net.fetch)
+    if (!family) return { found: false }
+    if (install !== true) return { found: true }
+    const dir = fontsDir()
+    if (!dir) return { found: true, added: 0 }
+    const result = await withGoogleFontFiles(family, net.fetch, paths => addFonts(paths, dir, fontsList(), fontHooks))
+    return { found: true, added: result.added.length - result.failed.length }
+  })
+
   ipcMain.handle('fonts:info', async () => ({
     supported: fontsDir() !== null,
     added: await addedFontsCount(fontsList()),
@@ -2639,6 +2742,7 @@ export function registerIpcHandlers(): void {
     store.patch({
       playlist: [],
       playlistFolders: [],
+      audioPlayerFiles: audioPlayerFiles(null),
       programOverlay: programOverlay(null),
       currentPlaylistId: null,
       keyVisualPath: null,
@@ -2694,6 +2798,7 @@ export function registerIpcHandlers(): void {
           playlist: loaded.playlist,
           playlistFolders: loaded.playlistFolders,
           keyVisualPath: loaded.keyVisualPath,
+          audioPlayerFiles: loaded.audioPlayerFiles,
           programOverlay: programOverlay(loaded.programOverlay),
           audienceTimer: createAudienceTimer(loaded.audienceTimer ?? getAudienceTimer()),
           currentPlaylistId: null,
@@ -2793,7 +2898,7 @@ export function registerIpcHandlers(): void {
     const progress = (projectTransfer: ProjectTransferStatus | null): void => { store.patch({ projectTransfer }) }
     progress({ phase: 'choosing', completed: 0, total: 0, file: '' })
     try {
-      if (!snapshot.playlist.length && !snapshot.keyVisualPath) throw new Error(t('Проект пуст — нечего собирать'))
+      if (!snapshot.playlist.length && !snapshot.keyVisualPath && !snapshot.audioPlayerFiles.queue.length && !snapshot.audioPlayerFiles.pads.some(Boolean)) throw new Error(t('Проект пуст — нечего собирать'))
       const res = await dialog.showOpenDialog(getOperatorWindow()!, {
         title: t('Куда собрать проект'),
         message: t('Выбери папку — внутри появится папка проекта со всеми материалами'),
@@ -2808,6 +2913,7 @@ export function registerIpcHandlers(): void {
       const result = await transferProject({
         parent: res.filePaths[0], name,
         playlist: snapshot.playlist, playlistFolders: snapshot.playlistFolders, keyVisualPath: snapshot.keyVisualPath,
+        audioPlayerFiles: snapshot.audioPlayerFiles,
         audienceTimer: audienceTimerConfig(snapshot.audienceTimer),
         programOverlay: snapshot.programOverlay,
         progress,
