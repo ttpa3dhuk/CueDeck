@@ -15,7 +15,7 @@ function harness() {
     currentVideo: video, releaseProgramVideo: vi.fn(), disposeCurrentImage: vi.fn(),
     takeFade: { begin: vi.fn(), cancel: vi.fn(), reveal: vi.fn().mockResolvedValue(undefined), clearNative: vi.fn() }, isOperator: true,
     clearDocument: vi.fn(async () => {}), shouldReloadProgramDocument,
-    programHtml: { clear: vi.fn() },
+    programHtml: { clear: vi.fn() }, dxvProgram: { clear: vi.fn(), sync: vi.fn() },
     showBanner: vi.fn(), t: (x: string) => x, applyState: vi.fn(), applyProgramLive: vi.fn(),
     applyPreviewLive: vi.fn(), attachMeters: vi.fn(), handlePreviewChange: vi.fn(async () => {}),
     loadCurrentFile: vi.fn(async () => {}), renderCurrent: vi.fn(async () => {}),
