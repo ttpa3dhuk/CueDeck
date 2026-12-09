@@ -1,3 +1,7 @@
+import { probeDxv } from './dxv-decoder.js'
+import { HtmlDeck } from './html-deck.js'
+import { DEFAULT_HTML_CANVAS, sanitizeHtmlCanvasSize, type HtmlCanvasSize, type HtmlDeckInput, type HtmlDeckSlot } from '../shared/html-deck.js'
+import { isPlaylistColor } from '../shared/playlist-colors.js'
 import { audioPlayerFiles, AUDIO_FILE_EXTENSIONS, isAudioFile, type AudioPlayerMix } from '../shared/audio-file.js'
 import { isAudioPlayerCommand } from '../shared/audio-player-command.js'
 import { activeLinkBackdrop } from '../shared/slide-link-backdrop.js'
@@ -53,7 +57,7 @@ import { VideoInOutController } from './video-inout.js'
 import { VideoBoundaryScheduler } from './video-boundary.js'
 import { autoVideoIdentity, autoVideoStillTargets, autoVideoTarget } from '../shared/video-auto-advance.js'
 import { registerVideoInOutIpc } from './video-inout-ipc.js'
-import { app, dialog, globalShortcut, ipcMain, net, screen, shell } from 'electron'
+import { app, dialog, globalShortcut, ipcMain, net, screen, session, shell } from 'electron'
 import { homedir } from 'node:os'
 import { access, copyFile, mkdir, readFile, rm, stat } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
@@ -171,6 +175,7 @@ const ALL_SUPPORTED_EXTS = [
   ...PDF_EXTS,
   ...PPTX_EXTS,
   ...IMAGE_EXTS,
+  'html', 'htm',
   ...VIDEO_EXTS,
   ...AUDIO_FILE_EXTENSIONS,
 ]
@@ -182,6 +187,7 @@ const IMAGE_EXTS_ARR = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp']
 const openDialogFilters = (): Electron.FileFilter[] => [
   { name: t('Все поддерживаемые'), extensions: ALL_SUPPORTED_EXTS },
   { name: 'PDF', extensions: ['pdf'] },
+  { name: 'HTML', extensions: ['html', 'htm'] },
   { name: 'PowerPoint / Keynote', extensions: ['pptx', 'ppt', 'odp', 'key'] },
   { name: t('Видео'), extensions: VIDEO_EXTS_ARR },
   { name: t('Аудио'), extensions: AUDIO_FILE_EXTENSIONS },
@@ -197,6 +203,7 @@ export function kindOf(path: string): FileKind | null {
   if (isLiveUri(path)) return 'live'
   const ext = extOf(path)
   if (PDF_EXTS.has(ext)) return 'pdf'
+  if (ext === 'html' || ext === 'htm') return 'html'
   if (IMAGE_EXTS.has(ext)) return 'image'
   if (PPTX_EXTS.has(ext)) return 'pptx'
   if (VIDEO_EXTS.has(ext) || isAudioFile(path)) return 'video'
@@ -504,6 +511,11 @@ function cancelFrameProbeIfUnused(path: string | null): void {
   frameTimelines.cancel(path)
 }
 
+function videoCutNeedsFrame(state: AppState, incomingKind: FileKind | null, incomingPath: string): boolean {
+  return state.fileKind === 'video' && incomingKind === 'video' &&
+    !isAudioFile(state.pdfPath) && !isAudioFile(incomingPath)
+}
+
 async function openFile(
   filePath: string,
   opts: { playlistId?: string | null; durationMs?: number; fromList?: boolean; startOnTake?: boolean; transition?: TakeTransition; restorePaused?: boolean; expectedProgram?: string; autoPlayVideo?: boolean } = {},
@@ -536,6 +548,9 @@ async function openFile(
     // its already-known duration; resetting it to 0 left the renderer unable to
     // report metadata again (same <source> does not always emit loadedmetadata).
     const beforeProgram = store.get()
+    const transition = videoCutNeedsFrame(beforeProgram, info.kind, filePath) && !opts.transition?.durationMs
+      ? { ...(opts.transition ?? { id: randomUUID(), durationMs: 0 }), holdUntilReady: true }
+      : opts.transition ?? null
     const reusedDuration = info.kind === 'video'
       ? reusedVideoDuration(
           { path: beforeProgram.pdfPath, sha1: beforeProgram.pdfSha1, kind: beforeProgram.fileKind, video: beforeProgram.video },
@@ -550,10 +565,12 @@ async function openFile(
       // У списка `loop` — про всю пачку, а не про отдельный ролик внутри неё:
       // элемент доигрывает и уступает место следующему.
       videoLoop: Boolean(entry?.loop) && entry?.kind !== 'list',
-      takeTransition: opts.transition ?? null,
+      takeTransition: transition,
       pdfPath: filePath,
       pdfSha1: info.sha1,
       fileKind: info.kind,
+      htmlDeckId: info.kind === 'html' ? randomUUID() : undefined,
+      htmlCanvasSize: info.kind === 'html' ? entry?.htmlCanvasSize : undefined,
       totalSlides: info.totalSlides,
       currentSlide: 1,
       notes: info.notes,
@@ -607,7 +624,7 @@ async function openFile(
 /** Load a file into the off-air PREVIEW deck (does not touch the audience feed). */
 async function loadPreview(
   filePath: string,
-  opts: { playlistId?: string | null } = {},
+  opts: { playlistId?: string | null; autoPlayVideo?: boolean } = {},
 ): Promise<OpenPdfResult> {
   const generation = ++previewOpenGeneration
   pendingDeckLoads++
@@ -623,11 +640,14 @@ async function loadPreview(
       ? reusedVideoDuration(beforePreview, filePath, info.sha1, info.kind)
       : 0
     const entryRange = info.kind === 'video' ? entryVideoRange(entry, reusedDuration) : null
+    const playing = info.kind === 'video' && opts.autoPlayVideo === true && !isAudioFile(filePath)
     store.patchPreview({
       recoveryTake: false,
       path: filePath,
       sha1: info.sha1,
       kind: info.kind,
+      htmlDeckId: info.kind === 'html' ? randomUUID() : undefined,
+      htmlCanvasSize: info.kind === 'html' ? entry?.htmlCanvasSize : undefined,
       totalSlides: info.totalSlides,
       currentSlide: 1,
       notes: info.notes,
@@ -640,9 +660,9 @@ async function loadPreview(
       slideLinks: info.slideLinks ?? {},
       slideKiosk: info.slideKiosk === true,
       video: {
-        playing: false,
+        playing,
         anchorSec: entryRange?.inSec ?? 0,
-        anchorAt: null,
+        anchorAt: playing ? Date.now() : null,
         durationSec: reusedDuration,
         muted: true,
         range: entryRange,
@@ -962,7 +982,66 @@ async function restoreLastSession(backupId?: string): Promise<OpenPdfResult & { 
   }
 }
 
+function registerHtmlDecks(): void {
+  const decks = new Map<string, HtmlDeck>()
+  let active: Record<HtmlDeckSlot, string | null> = { program: null, preview: null }
+
+  store.onChange((state, patch) => {
+    if (!('preview' in patch || 'pdfPath' in patch || 'fileKind' in patch || 'htmlDeckId' in patch || 'htmlCanvasSize' in patch)) return
+    const sources = {
+      program: { kind: state.fileKind, path: state.pdfPath, htmlDeckId: state.htmlDeckId, htmlCanvasSize: state.htmlCanvasSize },
+      preview: state.preview,
+    }
+    const next = { program: null, preview: null } as typeof active
+    for (const slot of ['program', 'preview'] as const) {
+      const { kind, path, htmlDeckId: key, htmlCanvasSize = DEFAULT_HTML_CANVAS } = sources[slot]
+      if (kind !== 'html' || !path || !key) continue
+      next[slot] = key
+      const existing = decks.get(key)
+      if (existing) {
+        try {
+          existing.resize(htmlCanvasSize)
+        } catch (error) {
+          log.warn('HTML deck resize:', error)
+          existing.close()
+        }
+        continue
+      }
+      const deck = new HtmlDeck(key, htmlCanvasSize)
+      decks.set(key, deck)
+      void deck.open(path).catch(error => {
+        if (decks.get(key) === deck) log.warn('HTML deck:', error)
+        deck.close()
+      })
+    }
+    active = next
+    for (const [key, deck] of decks) {
+      if (key === active.program || key === active.preview) continue
+      deck.close()
+      decks.delete(key)
+    }
+  })
+
+  const getDeck = (slot: HtmlDeckSlot): HtmlDeck | undefined => {
+    const key = slot === 'program' ? active.program : slot === 'preview' ? active.preview : null
+    return key ? decks.get(key) : undefined
+  }
+
+  ipcMain.handle('html-deck:frame', (event, slot: HtmlDeckSlot, revision: number) => {
+    if (event.sender.session !== session.defaultSession || event.senderFrame !== event.sender.mainFrame) return null
+    const frame = getDeck(slot)?.frame
+    return frame && frame.revision !== revision ? frame : null
+  })
+  ipcMain.on('html-deck:input', (event, slot: HtmlDeckSlot, deckId: string, input: HtmlDeckInput) => {
+    const operator = getOperatorWindow()?.webContents
+    if (event.sender !== operator || event.senderFrame !== operator.mainFrame) return
+    const deck = getDeck(slot)
+    if (deck && deck.id === deckId && input && typeof input === 'object') deck.send(input)
+  })
+}
+
 export function registerIpcHandlers(): void {
+  registerHtmlDecks()
   let audioMix: AudioPlayerMix | null = null
   let audioMixSource: Electron.WebContents | undefined
   function publishAudioMix(mix: AudioPlayerMix): void {
@@ -1115,7 +1194,7 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle('pdf:read', async (): Promise<DeckFileData | null> => {
     const { pdfPath, fileKind, pdfSha1 } = store.get()
-    if (!pdfPath || fileKind === 'live') return null
+    if (!pdfPath || fileKind === 'live' || fileKind === 'html') return null
     try {
       // For PPTX, read the cached converted PDF instead of the source file
       const readPath =
@@ -1262,7 +1341,7 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle('preview:read', async (): Promise<DeckFileData | null> => {
     const { path, kind, sha1 } = store.get().preview
-    if (!path || kind === 'live') return null
+    if (!path || kind === 'live' || kind === 'html') return null
     try {
       const readPath = kind === 'pptx' && sha1 ? cachedPdfPathFor(sha1) : path
       const mime = kind === 'pptx' ? 'application/pdf' : mimeOf(path)
@@ -1334,6 +1413,36 @@ export function registerIpcHandlers(): void {
   // entry applies its per-speaker timer; optional auto-start is limited to
   // presentation countdowns. Taking a loose file leaves the timer alone.
   // Video behaviour on take follows AppState.videoTakeMode.
+  let dxvOverlayTimer: ReturnType<typeof setTimeout> | undefined
+  let dxvOverlayRequest = 0
+  ipcMain.handle('preview:toggle-dxv-overlay', async (_event, entryId?: string) => {
+    const request = ++dxvOverlayRequest
+    const state = store.get()
+    const entry = entryId === undefined ? undefined : state.playlist.find(item => item.id === entryId)
+    if (entryId !== undefined && entry?.kind !== 'video') return false
+    const path = entry ? entry.filePath : state.preview.path
+    if (state.dxvOverlay && (!entry || state.dxvOverlay.path === path)) {
+      clearTimeout(dxvOverlayTimer)
+      store.patch({ dxvOverlay: null })
+      return true
+    }
+    if (!path || (!entry && state.preview.kind !== 'video')) return false
+    const video = await probeDxv('/opt/homebrew/bin/ffprobe', path).catch(() => null)
+    if (!video || request !== dxvOverlayRequest) return false
+    const current = store.get()
+    if (entry ? !current.playlist.some(item => item.id === entryId && item.filePath === path)
+      : current.preview.path !== path || current.preview.sha1 !== state.preview.sha1) return false
+    clearTimeout(dxvOverlayTimer)
+    const sha1 = randomUUID()
+    const id = randomUUID()
+    const leadMs = 180
+    store.patch({ dxvOverlay: { path, sha1, id, at: Date.now() + leadMs, durationSec: video.durationSec } })
+    dxvOverlayTimer = setTimeout(() => {
+      if (store.get().dxvOverlay?.id === id) store.patch({ dxvOverlay: null })
+    }, leadMs + video.durationSec * 1000)
+    return true
+  })
+
   ipcMain.handle('preview:take', (_e, mode?: string) => {
     const state = store.get()
     const p = state.preview
@@ -1343,6 +1452,7 @@ export function registerIpcHandlers(): void {
     const transition: TakeTransition = {
       id: randomUUID(),
       durationMs: mode === 'fade' ? sanitizeTakeFadeMs(state.takeFadeMs) : 0,
+      ...(mode !== 'fade' && videoCutNeedsFrame(state, p.kind, p.path) ? { holdUntilReady: true } : {}),
     }
 
     // В превью лежит первый элемент списка — в эфир уходит весь список,
@@ -1412,6 +1522,8 @@ export function registerIpcHandlers(): void {
       path: state.pdfPath,
       sha1: state.pdfSha1,
       kind: state.fileKind,
+      htmlDeckId: state.htmlDeckId,
+      htmlCanvasSize: state.htmlCanvasSize,
       totalSlides: state.totalSlides,
       currentSlide: state.currentSlide,
       notes: state.notes,
@@ -1443,6 +1555,8 @@ export function registerIpcHandlers(): void {
       pdfPath: p.path,
       pdfSha1: p.sha1,
       fileKind: p.kind,
+      htmlDeckId: p.htmlDeckId,
+      htmlCanvasSize: p.htmlCanvasSize,
       sourceMuted: p.sourceMuted === true,
       totalSlides: p.totalSlides,
       currentSlide: takeSlide,
@@ -2207,6 +2321,16 @@ export function registerIpcHandlers(): void {
     store.patch({ playlist })
     persistPlaylist()
   }
+  ipcMain.handle('playlist:set-color', (event, ids: unknown, color: unknown) => {
+    requireOperator(event)
+    if (!Array.isArray(ids) || (color !== null && !isPlaylistColor(color))) return
+    const selected = new Set(ids)
+    const { playlist } = store.get()
+    if (!playlist.some(entry => selected.has(entry.id) && entry.color !== (color ?? undefined))) return
+    store.patch({ playlist: playlist.map(entry => selected.has(entry.id) ? { ...entry, color: color ?? undefined } : entry) })
+    persistPlaylist()
+  })
+
   ipcMain.handle('playlist:folder-assign', (_e, { id, folderId }: { id: string; folderId: string | null }) => assignFolderEntries([id], folderId))
   ipcMain.handle('playlist:folders-assign', (_e, { ids, folderId }: { ids: string[]; folderId: string | null }) => assignFolderEntries(ids, folderId))
   ipcMain.handle('playlist:folder-collapse', (_e, { id, collapsed }: { id: string; collapsed: boolean }) => {
@@ -2313,6 +2437,21 @@ export function registerIpcHandlers(): void {
     },
   )
 
+  ipcMain.handle('playlist:html-canvas-size', (event, id: string, size: HtmlCanvasSize) => {
+    requireOperator(event)
+    const htmlCanvasSize = sanitizeHtmlCanvasSize(size)
+    const state = store.get()
+    const entry = state.playlist.find(item => item.id === id && item.kind === 'html')
+    if (!entry || !htmlCanvasSize) return false
+    const updatePreview = state.preview.kind === 'html' && state.preview.playlistId === id
+    store.patch({
+      playlist: state.playlist.map(item => item.id === id ? { ...item, htmlCanvasSize } : item),
+      ...(updatePreview ? { preview: { ...state.preview, htmlCanvasSize } } : {}),
+    })
+    persistPlaylist()
+    return true
+  })
+
   // Single click: stage into the off-air preview deck (safe — no air interruption).
   ipcMain.handle('playlist:activate', async (_e, id: string): Promise<OpenPdfResult> => {
     const entry = store.get().playlist.find((e) => e.id === id)
@@ -2326,11 +2465,12 @@ export function registerIpcHandlers(): void {
       return loadPreview(first.path, { playlistId: id })
     }
     store.patch({ previewListIndex: -1 })
-    return loadPreview(entry.filePath, { playlistId: id })
+    return loadPreview(entry.filePath, { playlistId: id, autoPlayVideo: true })
   })
 
   // Double click / explicit "to air": load straight to the program feed.
-  ipcMain.handle('playlist:activate-live', async (_e, id: string): Promise<OpenPdfResult> => {
+  ipcMain.handle('playlist:activate-live', async (event, id: string, play?: boolean): Promise<OpenPdfResult> => {
+    if (play === true) requireOperator(event)
     const entry = store.get().playlist.find((e) => e.id === id)
     if (!entry) return { ok: false, error: 'Entry not found' }
     if (entry.kind === 'list') {
@@ -2340,7 +2480,7 @@ export function registerIpcHandlers(): void {
       await startListPlayback(id)
       return { ok: true, path: entry.items[0].path }
     }
-    return openFile(entry.filePath, { playlistId: id, durationMs: entry.durationMs, startOnTake: true })
+    return openFile(entry.filePath, { playlistId: id, durationMs: entry.durationMs, startOnTake: true, autoPlayVideo: play === true })
   })
 
   ipcMain.handle('playlist:set-compact', (_e, value: boolean) => {

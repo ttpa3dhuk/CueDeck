@@ -1,3 +1,9 @@
+import { DxvOverlayView } from '../shared/dxv-overlay-view'
+import { DxvPlayback } from '../shared/dxv-playback'
+import { midiButtonKey, midiButtonMessage, readMidiButton, type MidiButton } from '../../shared/midi-hotkeys'
+import { HtmlDeckView } from '../shared/html-deck'
+import { DEFAULT_HTML_CANVAS, MAX_HTML_CANVAS_SIDE, MIN_HTML_CANVAS_SIDE, sanitizeHtmlCanvasSize } from '../../shared/html-deck'
+import { PLAYLIST_COLORS, type PlaylistColor } from '../../shared/playlist-colors'
 import { buildAudioPlayer } from './audio-player'
 import { isAudioFile } from '../../shared/audio-file'
 import { slidePosition, pageForSlideLabel } from '../../shared/slide-numbering'
@@ -279,6 +285,7 @@ let previewLastRenderedSlide = -1
 let previewImageBlobUrl: string | null = null
 let prevPreviewPath: string | null = null
 let prevPreviewSha1: string | null = null
+let prevPreviewHtmlDeckId: string | undefined
 let previewLoadGeneration = 0
 
 function clearCanvas(canvas: HTMLCanvasElement): void {
@@ -300,6 +307,7 @@ function disposeCurrentImage(afterMs = 0): void {
 }
 
 function unloadCurrentVideo(): void {
+  dxvProgram.clear()
   releaseProgramVideo(currentVideo)
   if (currentVideo.src) {
     currentVideo.pause()
@@ -639,7 +647,11 @@ function applyPreviewLive(state: AppState): void {
   updateLiveInfo(previewLiveInfo, uri, previewLiveView)
 }
 
+const programHtml = new HtmlDeckView()
+
 async function loadCurrentFile(): Promise<void> {
+  dxvProgram.clear()
+  programHtml.clear()
   takeFade.clearNative()
   clearDocument()
   const generation = ++programLoadGeneration
@@ -688,6 +700,15 @@ async function loadCurrentFile(): Promise<void> {
   }
 
   unloadCurrentVideo()
+
+  if (state.fileKind === 'html') {
+    slidePlaceholder.classList.add('hidden')
+    currentCanvas.classList.add('hidden')
+    nextCanvas.classList.add('hidden')
+    nextEmpty.classList.remove('hidden')
+    programHtml.show(currentImage, 'program', isOperator)
+    return
+  }
 
   const data = await window.api.pdf.read()
   if (stale()) return
@@ -1019,7 +1040,18 @@ function unloadPreviewVideo(): void {
   previewVideo.classList.add('hidden')
 }
 
+const dxvPreview = previewCanvas ? new DxvPlayback(previewCanvas, 'preview', () => getState().preview.video, {
+  duration: sec => { void window.api.preview.video.setDuration(sec) },
+  ended: () => { void window.api.preview.video.ended() },
+  frame: () => previewVideoError?.classList.add('hidden'),
+  error: () => previewVideoError?.classList.remove('hidden'),
+}) : null
+
+const previewHtml = new HtmlDeckView()
+
 async function loadPreviewFile(): Promise<void> {
+  previewHtml.clear()
+  dxvPreview?.clear()
   if (!previewLoader || !previewVideo || !previewCanvas || !previewImage || !previewPlaceholder) return
   const generation = ++previewLoadGeneration
   previewLoader.clearDocument()
@@ -1066,6 +1098,12 @@ async function loadPreviewFile(): Promise<void> {
   }
 
   unloadPreviewVideo()
+
+  if (p.kind === 'html') {
+    previewCanvas.classList.add('hidden')
+    previewHtml.show(previewImage, 'preview', true)
+    return
+  }
 
   const data = await window.api.preview.read()
   if (stale()) return
@@ -1122,6 +1160,10 @@ function updatePreviewUI(state: AppState): void {
     previewSourceMuteBtn.textContent = muted ? '🔇' : '🔊'
     previewSourceMuteBtn.setAttribute('aria-pressed', String(muted))
   }
+  const overlayButton = $<HTMLButtonElement>('dxv-overlay-btn')
+  overlayButton.classList.toggle('hidden', !state.dxvOverlay && !(p.kind === 'video' && p.path?.toLowerCase().endsWith('.mov')))
+  overlayButton.textContent = state.dxvOverlay ? t('Снять наложение') : t('Поверх эфира')
+  overlayButton.setAttribute('aria-pressed', String(Boolean(state.dxvOverlay)))
   paintVideoTimecode('preview', state)
   if (takeBtn) takeBtn.disabled = !p.path
   if (fadeBtn) fadeBtn.disabled = !p.path
@@ -1180,12 +1222,14 @@ async function handlePreviewChange(state: AppState): Promise<void> {
   const p = state.preview
   previewGifs?.update(p.kind, p.slideMedia, p.currentSlide, p.sha1,
     previewDocLoaded && p.path === prevPreviewPath && p.sha1 === prevPreviewSha1 && previewCanvas?.dataset.gifPage === `${p.sha1}:${p.currentSlide}`)
-  if (shouldReloadPreviewDocument(prevPreviewPath, prevPreviewSha1, p)) {
+  if (shouldReloadPreviewDocument(prevPreviewPath, prevPreviewSha1, p) || p.htmlDeckId !== prevPreviewHtmlDeckId) {
     prevPreviewPath = p.path
     prevPreviewSha1 = p.sha1
+    prevPreviewHtmlDeckId = p.htmlDeckId
     previewLastRenderedSlide = -1
     await loadPreviewFile()
   } else if (p.kind === 'video') {
+    dxvPreview?.sync(p.video)
     applyPreviewMonitoring(previewVideo, state)
     const known = knownElementDuration(previewVideo, videoSrc(p.sha1 ?? '', 'preview'), p.video.durationSec)
     if (known !== null) void window.api.preview.video.setDuration(known)
@@ -1347,6 +1391,34 @@ async function activateEntry(entry: PlaylistEntry, live: boolean): Promise<void>
   else if (!res.ok && res.error) showBanner(t('Ошибка: {error}', { error: res.error }), 8000)
 }
 
+let playlistNavigation: { id: string } | null = null
+
+async function stepPlaylistPreview(direction: -1 | 1): Promise<void> {
+  const state = getState()
+  const collapsed = new Set(state.playlistFolders.filter(folder => folder.collapsed).map(folder => folder.id))
+  const missing = new Set(state.missingIds)
+  const entries = state.playlist.filter(entry =>
+    !missing.has(entry.id) && (!entry.folderId || !collapsed.has(entry.folderId)))
+  const anchor = playlistNavigation?.id ?? state.preview.playlistId ?? state.currentPlaylistId
+  const index = entries.findIndex(entry => entry.id === anchor)
+  const target = entries[index < 0 ? (direction === 1 ? 0 : entries.length - 1) : index + direction]
+  if (!target) return
+  const request = { id: target.id }
+  playlistNavigation = request
+  cancelPlaylistActivation()
+  selectedPlaylistIds.clear()
+  playlistSelectionAnchor = target.id
+  paintPlaylistSelection()
+  playlistNodes.get(target.id)?.scrollIntoView({ block: 'nearest' })
+  try {
+    await activateEntry(target, false)
+  } catch (error) {
+    folderError(error)
+  } finally {
+    if (playlistNavigation === request) playlistNavigation = null
+  }
+}
+
 // Inline rename of a playlist entry's display label (the file on disk is untouched).
 function startRename(li: HTMLLIElement, entry: PlaylistEntry): void {
   const nameEl = li.querySelector<HTMLSpanElement>('.pdf-name')
@@ -1429,6 +1501,81 @@ async function revealSource(id: string, itemPath?: string): Promise<void> {
     if (!result.ok) showBanner(result.error ?? t('Не удалось показать исходный файл'))
   } catch { showBanner(t('Не удалось показать исходный файл')) }
 }
+function editHtmlCanvasSize(entry: PlaylistEntry): void {
+  const size = entry.htmlCanvasSize ?? DEFAULT_HTML_CANVAS
+  const dialog = document.createElement('dialog')
+  dialog.id = 'html-canvas-size-dialog'
+  dialog.className = 'folder-name-panel'
+  dialog.setAttribute('aria-labelledby', 'html-canvas-size-title')
+  const form = document.createElement('form')
+  const title = document.createElement('h3')
+  title.id = 'html-canvas-size-title'
+  title.textContent = t('Размер HTML-холста…')
+  const dimension = (name: 'width' | 'height', label: string): HTMLInputElement => {
+    const field = document.createElement('label')
+    field.textContent = label
+    const input = document.createElement('input')
+    input.type = 'number'
+    input.name = name
+    input.min = String(MIN_HTML_CANVAS_SIDE)
+    input.max = String(MAX_HTML_CANVAS_SIDE)
+    input.required = true
+    input.value = String(size[name])
+    field.append(input)
+    form.append(field)
+    return input
+  }
+
+  form.append(title)
+  const width = dimension('width', t('Ширина, пикс.'))
+  const height = dimension('height', t('Высота, пикс.'))
+  const cancel = document.createElement('button')
+  cancel.type = 'button'
+  cancel.textContent = t('Отмена')
+  cancel.onclick = () => dialog.close()
+  const save = document.createElement('button')
+  save.type = 'submit'
+  save.className = 'folder-primary'
+  save.textContent = t('Сохранить')
+  const footer = document.createElement('div')
+  footer.className = 'folder-modal-footer'
+  footer.append(cancel, save)
+  form.append(footer)
+  form.addEventListener('input', () => width.setCustomValidity(''))
+  form.addEventListener('submit', async event => {
+    event.preventDefault()
+    const next = sanitizeHtmlCanvasSize({ width: width.valueAsNumber, height: height.valueAsNumber })
+    if (!next) {
+      width.setCustomValidity(t('Размер холста слишком большой. Попробуйте уменьшить ширину или высоту.'))
+      width.reportValidity()
+      return
+    }
+    save.disabled = true
+    try {
+      if (!await window.api.playlist.setHtmlCanvasSize(entry.id, next)) {
+        showBanner(t('Не удалось сохранить размер HTML-холста'))
+      }
+      dialog.close()
+    } catch (error) {
+      folderError(error)
+      save.disabled = false
+    }
+  })
+  dialog.addEventListener('keydown', event => event.stopPropagation())
+  dialog.addEventListener('close', () => dialog.remove(), { once: true })
+  dialog.append(form)
+  document.body.append(dialog)
+  dialog.showModal()
+  width.select()
+}
+
+function playlistColorLabels(): Record<PlaylistColor, string> {
+  return {
+    blue: t('Синий'), cyan: t('Бирюзовый'), green: t('Зелёный'), yellow: t('Жёлтый'),
+    orange: t('Оранжевый'), purple: t('Фиолетовый'), pink: t('Розовый'),
+  }
+}
+
 function playlistContext(event: MouseEvent, entry: PlaylistEntry, node: HTMLLIElement, withRename: boolean): void {
   event.preventDefault(); event.stopPropagation()
   cancelPlaylistActivation()
@@ -1480,11 +1627,40 @@ function playlistContext(event: MouseEvent, entry: PlaylistEntry, node: HTMLLIEl
   const settings = submenu(t('Настройки'))
   action(t('Таймер материала…'), () => editSelectedDuration(selectedEntries()), settings)
   if (entry.kind === 'pdf' || entry.kind === 'pptx') action('FADE', () => editSlideFade(entry), settings)
+  if (entry.kind === 'html') action(t('Размер HTML-холста…'), () => editHtmlCanvasSize(entry), settings)
   if (entry.kind === 'pptx') action(t('Шрифты'), () => {
     const badge = node.querySelector<HTMLElement>('.kind-badge')
     if (badge) showFontPopup(badge, entry.filePath)
   }, settings)
   if (withRename) action(t('Переименовать'), () => startRename(node, getState().playlist.find((item) => item.id === entry.id) ?? entry))
+  const colors = submenu(t('Цвет карточки'))
+  const colorLabels = playlistColorLabels()
+  for (const color of PLAYLIST_COLORS) {
+    action(colorLabels[color], () => { void window.api.playlist.setColor(selectedEntries(), color).catch(folderError) }, colors)
+    const swatch = document.createElement('span')
+    swatch.className = 'playlist-color-swatch'
+    swatch.dataset.playlistColor = color
+    colors.lastElementChild?.prepend(swatch)
+  }
+  action(t('Без цвета'), () => { void window.api.playlist.setColor(selectedEntries(), null).catch(folderError) }, colors)
+  const midiAction = `${midiPlaylistPrefix}${entry.id}`
+  const midiBinding = midiHotkeys.get(midiAction)
+  action(midiBinding
+    ? t('Заменить MIDI для эфира ({button})', { button: midiHotkeyLabel(midiBinding) })
+    : t('Назначить MIDI → сразу в эфир'), () => void startMidiCapture(midiAction))
+  if (midiBinding) action(t('Снять назначение MIDI'), () => {
+    try { saveMidiHotkey(midiAction, null) } catch (error) { folderError(error) }
+  })
+  if (entry.kind === 'video' && /\.mov$/i.test(entry.filePath)) {
+    const overlayAction = `${midiOverlayPrefix}${entry.id}`
+    const binding = midiHotkeys.get(overlayAction)
+    action(binding
+      ? t('Заменить MIDI для наложения ({button})', { button: midiHotkeyLabel(binding) })
+      : t('Назначить MIDI → поверх эфира'), () => void startMidiCapture(overlayAction))
+    if (binding) action(t('Снять MIDI для наложения'), () => {
+      try { saveMidiHotkey(overlayAction, null) } catch (error) { folderError(error) }
+    })
+  }
   action(t('Дублировать'), () => { void window.api.playlist.duplicate(entry.id) })
   action(t('Группировать'), () => editPlaylistFolder(undefined, selectedEntries()))
   if (entry.kind !== 'live' && entry.kind !== 'list') {
@@ -1559,7 +1735,7 @@ function createPlaylistItem(entry: PlaylistEntry): HTMLLIElement {
           ? (isAudioFile(entry.filePath) ? 'AUDIO' : 'VIDEO')
           : entry.kind === 'live'
             ? t('ВХОД')
-            : 'PDF'
+            : entry.kind === 'html' ? 'HTML' : 'PDF'
 
   // Цикл включается прямо в плейлисте, не выводя запись в эфир: у видео-заставки
   // это настройка «на подготовке», а не операция в бою. Значок один и тот же с
@@ -1799,6 +1975,8 @@ function createPlaylistItem(entry: PlaylistEntry): HTMLLIElement {
 }
 
 function updatePlaylistItem(node: HTMLLIElement, entry: PlaylistEntry): void {
+  if (entry.color) node.dataset.playlistColor = entry.color
+  else delete node.dataset.playlistColor
   const name = node.querySelector<HTMLSpanElement>('.pdf-name')
   if (name) {
     name.textContent = entry.displayName || entry.fileName
@@ -2685,6 +2863,13 @@ function retainPresenterVideo(video: HTMLVideoElement): HTMLVideoElement | null 
   return video
 }
 
+const dxvProgram = new DxvPlayback(currentCanvas, 'program', () => getState().video, {
+  duration: sec => { if (isOperator) void window.api.video.setDuration(sec) },
+  ended: () => { if (isOperator) void window.api.video.ended() },
+  frame: () => videoError.classList.add('hidden'),
+  error: () => { if (isOperator) videoError.classList.remove('hidden') },
+})
+
 function bindPresenterVideo(video: HTMLVideoElement): void {
   const active = (): boolean => video === currentVideo || video === mediaOverlay
   rejectAudioOnlyVideo(
@@ -2698,6 +2883,8 @@ function bindPresenterVideo(video: HTMLVideoElement): void {
       window.api.diag.log('error', 'Program video failed', mediaErrorInfo(video))
       video.classList.add('hidden')
       if (isOperator) videoError.classList.remove('hidden')
+      const s = getState()
+      void dxvProgram.open(s.pdfPath, s.pdfSha1)
     } else if (video === mediaOverlay) {
       window.api.diag.log('error', 'Slide video failed', mediaErrorInfo(video))
       overlayFailedSrc = overlaySrc
@@ -2718,9 +2905,9 @@ function bindPresenterVideo(video: HTMLVideoElement): void {
 
 function programFrameReady(): boolean {
   const s = getState()
-  if (s.fileKind === 'video') return programVideoReady(currentVideo)
+  if (s.fileKind === 'video') return dxvProgram.ready || programVideoReady(currentVideo)
   if (s.fileKind === 'live') return currentLive.readyState >= 2
-  if (s.fileKind === 'image') return currentImage.complete && currentImage.naturalWidth > 0
+  if (s.fileKind === 'image' || s.fileKind === 'html') return currentImage.complete && currentImage.naturalWidth > 0
   if (!docLoaded || slidePaint.pending || lastRenderedSlide !== s.currentSlide) return false
   if (!slideGifs.ready() || s.slideMedia.some(media => media.slide === s.currentSlide && media.interactive) && !slideInteractive.settled() ||
     visitedLinkCrops(s, s.currentSlide).length > 0 && !slideVisitedLinks.settled()) return false
@@ -2762,6 +2949,7 @@ async function handleStateChange(state: AppState, patch: Partial<AppState> | nul
       clearDocument()
       takeFade.clearNative()
       lastRenderedSlide = -1
+      programHtml.clear()
       disposeCurrentImage()
       unloadCurrentVideo()
     }
@@ -2773,6 +2961,7 @@ async function handleStateChange(state: AppState, patch: Partial<AppState> | nul
     lastRenderedSlide = -1
     await loadCurrentFile()
   } else if (state.fileKind === 'video') {
+    dxvProgram.sync(state.video)
     currentVideo.muted = shouldMute(state, role)
     if (state.audioOutputId !== lastSinkId) {
       lastSinkId = state.audioOutputId
@@ -3062,6 +3251,9 @@ const HOTKEY_ACTIONS: HotkeyAction[] = [
   { id: 'takeAlt', label: t('ЭФИР: вторая клавиша'), def: 'Enter' },
   { id: 'programNext', label: t('Эфир: следующий слайд'), def: 'ArrowRight' },
   { id: 'programPrev', label: t('Эфир: предыдущий слайд'), def: 'ArrowLeft' },
+  { id: 'playlistPrev', label: t('Плейлист: предыдущий материал в превью'), def: '' },
+  { id: 'dxvOverlay', label: t('Поверх эфира: включить или снять'), def: '' },
+  { id: 'playlistNext', label: t('Плейлист: следующий материал в превью'), def: '' },
   { id: 'previewNext', label: t('Превью: следующий слайд'), def: 'BracketRight' },
   { id: 'previewPrev', label: t('Превью: предыдущий слайд'), def: 'BracketLeft' },
   { id: 'videoPlay', label: t('Видео: play / pause'), def: 'Space' },
@@ -3149,7 +3341,13 @@ function dispatchHotkey(action: string): void {
   const hasVideo = programHasVideo(state)
   switch (action) {
     case 'take':
-    case 'takeAlt': window.api.preview.take(); break
+    case 'takeAlt':
+      if (playlistNavigation) showBanner(t('Материал ещё открывается в превью'), 2500)
+      else void window.api.preview.take()
+      break
+    case 'dxvOverlay': void toggleDxvOverlay(); break
+    case 'playlistPrev': void stepPlaylistPreview(-1); break
+    case 'playlistNext': void stepPlaylistPreview(1); break
     // Keyboard/clicker navigation cannot start or seek standalone videos.
     case 'mobileClickerToggle':
       void window.api.mobileClicker.status().then(s => window.api.mobileClicker.setEnabled(!s.enabled)).then(renderMobileClicker).catch(e => showBanner(String(e))); break
@@ -3179,6 +3377,86 @@ function toggleAudienceOutput(): void {
 }
 
 let capturingHotkey: { actionId: string; btn: HTMLButtonElement } | null = null
+let capturingMidi: string | null = null
+let midiCaptureTimeout: number | undefined
+const midiPlaylistPrefix = 'playlist-air:'
+const midiOverlayPrefix = 'playlist-overlay:'
+
+function isMidiPlaylistAction(action: string): boolean {
+  return action.startsWith(midiPlaylistPrefix) || action.startsWith(midiOverlayPrefix)
+}
+
+async function toggleDxvOverlay(entryId?: string): Promise<void> {
+  try {
+    if (!await window.api.preview.toggleDxvOverlay(entryId)) {
+      showBanner(t('Для наложения нужен DXV-ролик'))
+    }
+  } catch (error) {
+    folderError(error)
+  }
+}
+const midiHotkeysStorageKey = 'cuedeck.midiHotkeys'
+const midiHotkeys = new Map<string, MidiButton>()
+
+function loadMidiHotkeys(): void {
+  midiHotkeys.clear()
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(midiHotkeysStorageKey) ?? '{}')
+    if (!saved || typeof saved !== 'object') return
+    const used = new Set<string>()
+    const ids = [...HOTKEY_ACTIONS.map(action => action.id), ...Object.keys(saved).filter(isMidiPlaylistAction)]
+    for (const id of ids) {
+      const button = readMidiButton((saved as Record<string, unknown>)[id])
+      if (!button) continue
+      const key = midiButtonKey(button)
+      if (used.has(key)) continue
+      used.add(key)
+      midiHotkeys.set(id, button)
+    }
+  } catch { /* a bad local setting does not affect keyboard or MIDI input */ }
+}
+
+function saveMidiHotkey(action: string, button: MidiButton | null): void {
+  const next = new Map(midiHotkeys)
+  if (button) {
+    const key = midiButtonKey(button)
+    for (const [id, old] of next) if (midiButtonKey(old) === key) next.delete(id)
+    next.set(action, button)
+  } else {
+    next.delete(action)
+  }
+  localStorage.setItem(midiHotkeysStorageKey, JSON.stringify(Object.fromEntries(next)))
+  loadMidiHotkeys()
+}
+
+function midiHotkeyLabel(button: MidiButton): string {
+  return `${button.kind === 'cc' ? 'CC' : t('Нота')} ${button.number} · CH ${button.channel + 1}`
+}
+
+async function startMidiCapture(action: string): Promise<void> {
+  cancelHotkeyCapture()
+  capturingMidi = action
+  if (isMidiPlaylistAction(action)) {
+    showBanner(t('Нажми кнопку MIDI для этого материала. Esc — отмена.'), 15_000)
+    midiCaptureTimeout = window.setTimeout(cancelHotkeyCapture, 15_000)
+  } else {
+    renderHotkeysSection()
+  }
+  try {
+    await initializeMidi()
+    if (capturingMidi !== action) return
+    if (![...midiAccess!.inputs.values()].some(input => input.state === 'connected' && midiEnabled.includes(input.name ?? ''))) {
+      cancelHotkeyCapture()
+      renderHotkeysSection()
+      showBanner(t('Сначала отметь подключённый вход в настройках MIDI.'))
+    }
+  } catch (error) {
+    if (capturingMidi !== action) return
+    cancelHotkeyCapture()
+    renderHotkeysSection()
+    showBanner(t('Нет доступа к MIDI: {error}', { error: String(error) }))
+  }
+}
 function renderHotkeysSection(): void {
   const list = $('hotkeys-list')
   list.innerHTML = ''
@@ -3191,13 +3469,17 @@ function renderHotkeysSection(): void {
     const code = hotkeyMap[a.id]
     const key = document.createElement('button')
     key.className = 'hk-key'
+    key.dataset.keyboardAction = a.id
     key.classList.toggle('off', !code)
     key.textContent = code ? keyLabel(code) : t('выкл')
     key.addEventListener('click', () => {
-      if (capturingHotkey) capturingHotkey.btn.classList.remove('capturing')
-      capturingHotkey = { actionId: a.id, btn: key }
-      key.textContent = t('Нажми клавишу… (Esc — отмена)')
-      key.classList.add('capturing')
+      cancelHotkeyCapture()
+      renderHotkeysSection()
+      const current = list.querySelector<HTMLButtonElement>(`[data-keyboard-action="${a.id}"]`)!
+      capturingHotkey = { actionId: a.id, btn: current }
+      current.textContent = t('Нажми клавишу… (Esc — отмена)')
+      current.classList.add('capturing')
+      current.focus()
     })
     const off = document.createElement('button')
     off.className = 'hk-off'
@@ -3209,7 +3491,27 @@ function renderHotkeysSection(): void {
       saveHotkey(a.id, '')
       renderHotkeysSection()
     })
-    row.append(lbl, key, off)
+    const assigned = midiHotkeys.get(a.id)
+    const midi = document.createElement('button')
+    midi.className = 'hk-key hk-midi'
+    midi.dataset.midiAction = a.id
+    midi.classList.toggle('capturing', capturingMidi === a.id)
+    midi.classList.toggle('off', !assigned && capturingMidi !== a.id)
+    midi.textContent = capturingMidi === a.id ? t('Нажми кнопку MIDI…') : assigned ? midiHotkeyLabel(assigned) : 'MIDI'
+    midi.title = assigned ? `${assigned.port} · ${midiHotkeyLabel(assigned)}` : t('Назначить кнопку MIDI')
+    midi.setAttribute('aria-label', `${a.label}: ${midi.title}`)
+    midi.addEventListener('click', () => void startMidiCapture(a.id))
+    const midiOff = document.createElement('button')
+    midiOff.className = 'hk-off'
+    midiOff.textContent = '✕'
+    midiOff.title = t('Снять назначение MIDI')
+    midiOff.disabled = !assigned
+    midiOff.addEventListener('click', () => {
+      cancelHotkeyCapture()
+      try { saveMidiHotkey(a.id, null) } catch (error) { folderError(error) }
+      renderHotkeysSection()
+    })
+    row.append(lbl, key, off, midi, midiOff)
     list.appendChild(row)
   }
 }
@@ -3217,6 +3519,9 @@ function renderHotkeysSection(): void {
 function cancelHotkeyCapture(): void {
   capturingHotkey?.btn.classList.remove('capturing')
   capturingHotkey = null
+  capturingMidi = null
+  window.clearTimeout(midiCaptureTimeout)
+  midiCaptureTimeout = undefined
 }
 
 // Клавиши глушим только когда пользователь реально печатает (текст/число),
@@ -3306,7 +3611,7 @@ function setupKeyboard(): void {
     if (!(el instanceof HTMLElement) || el === document.body) return
     // Native selects and editable fields must keep focus inside player stages too.
     // Moving focus on the opening click immediately dismisses the select popup.
-    if (isTypingTarget(el)) return
+    if (isTypingTarget(el) || el.closest('[data-html-deck-input]')) return
     const player = el.closest<HTMLElement>('[data-frame-player]')
     if (player) {
       // Controls/timeline must not keep the button focused (Space would press it
@@ -4043,6 +4348,8 @@ function setupOperatorControls(): void {
     window.api.diag.log('error', `превью-видео не воспроизвелось: ${getState().preview.path}`, mediaErrorInfo(previewVideo!))
     previewVideo!.classList.add('hidden')
     previewVideoError?.classList.remove('hidden')
+    const p = getState().preview
+    void dxvPreview?.open(p.path, p.sha1)
   })
 
   // Speaker flash message: preset click = show (repeat click = снять),
@@ -4240,6 +4547,13 @@ function setupOperatorControls(): void {
   $<HTMLButtonElement>('hotkeys-reset').addEventListener('click', () => { resetHotkeys(); renderHotkeysSection() })
   // Capture phase: intercept the next key while rebinding so it doesn't trigger an action.
   window.addEventListener('keydown', (e) => {
+    if (capturingMidi && e.code === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      cancelHotkeyCapture()
+      renderHotkeysSection()
+      return
+    }
     if (!capturingHotkey) return
     e.preventDefault()
     e.stopPropagation()
@@ -5581,6 +5895,7 @@ async function applyProfile(p: VenueProfile): Promise<void> {
   profileStatus(t('Применяю…'))
   const r = await window.api.profiles.apply(p.id, groups)
   if (!r.ok) return profileStatus(r.error, true)
+  if (groups.includes('midi')) void initializeMidi().catch(() => undefined)
   const warnings = r.audio ? await applyProfileAudio(r.audioMain, r.audioPreview) : []
   const done = t('✅ Из профиля «{name}» применено: {groups}', { name: r.name, groups: groupsText(r.groups) })
   profileStatus([done, ...warnings.map((w) => '⚠ ' + w)].join('\n'))
@@ -6178,31 +6493,100 @@ function wirePrompterMock(): void {
 }
 
 // ── MIDI (раздел «Настройки → MIDI») ─────────────────────────────────────────
-// Web MIDI Chromium — без нативных модулей и пересборки. Устройство
-// запоминается по имени, как камера живого входа: id у MIDI-портов меняется
-// при перевтыкании. Пока только выбор устройств и индикатор активности;
-// назначение кнопок на команды — следующим шагом.
-
+// Один обработчик на порт слушает MIDI и вне настроек.
 let midiAccess: MIDIAccess | null = null
+let midiAccessRequest: Promise<MIDIAccess> | null = null
 let midiEnabled: string[] = []
+const midiDots = new Map<MIDIInput, HTMLElement>()
+const midiHeld = new Map<MIDIInput, Set<string>>()
+
+async function initializeMidi(): Promise<void> {
+  midiEnabled = await window.api.midi.getEnabled()
+  if (!navigator.requestMIDIAccess) throw new Error(t('MIDI в этой сборке недоступен.'))
+  midiAccessRequest ??= navigator.requestMIDIAccess({ sysex: false }).catch(error => {
+    midiAccessRequest = null
+    throw error
+  })
+  const access = await midiAccessRequest
+  if (midiAccess === access) return
+  midiAccess = access
+  access.onstatechange = () => {
+    connectMidiInputs(access)
+    if (!settingsModal.classList.contains('hidden') &&
+        settingsModal.querySelector('[data-section="midi"]:not(.hidden).settings-section')) renderMidiList()
+  }
+  connectMidiInputs(access)
+}
+
+function connectMidiInputs(access: MIDIAccess): void {
+  const connected = new Set([...access.inputs.values()].filter(input => input.state === 'connected'))
+  for (const input of midiHeld.keys()) {
+    if (connected.has(input)) continue
+    input.onmidimessage = null
+    midiHeld.delete(input)
+    midiDots.delete(input)
+  }
+  for (const input of connected) {
+    if (midiHeld.has(input)) continue
+    const held = new Set<string>()
+    midiHeld.set(input, held)
+    input.onmidimessage = event => {
+      const dot = midiDots.get(input)
+      if (dot && !settingsModal.classList.contains('hidden')) {
+        dot.classList.add('hit')
+        requestAnimationFrame(() => requestAnimationFrame(() => dot.classList.remove('hit')))
+      }
+      const port = input.name
+      if (!port || !event.data) return
+      const message = midiButtonMessage(port, event.data)
+      if (!message) return
+      const key = midiButtonKey(message.button)
+      if (!message.down) {
+        held.delete(key)
+        return
+      }
+      if (!midiEnabled.includes(port) || held.has(key)) return
+      held.add(key)
+      if (capturingMidi) {
+        const action = capturingMidi
+        cancelHotkeyCapture()
+        try {
+          saveMidiHotkey(action, message.button)
+          if (isMidiPlaylistAction(action)) showBanner(t('MIDI назначен: {button}', { button: midiHotkeyLabel(message.button) }))
+        } catch (error) { folderError(error) }
+        renderHotkeysSection()
+        return
+      }
+      if (!settingsModal.classList.contains('hidden')) return
+      for (const [action, button] of midiHotkeys) {
+        if (midiButtonKey(button) !== key) continue
+        if (action.startsWith(midiOverlayPrefix)) {
+          void toggleDxvOverlay(action.slice(midiOverlayPrefix.length))
+        } else if (action.startsWith(midiPlaylistPrefix)) {
+          const id = action.slice(midiPlaylistPrefix.length)
+          if (getState().playlist.some(item => item.id === id)) {
+            void window.api.playlist.activateLive(id, true).then(result => {
+              if (result.needsLibreOffice) showLoModal()
+              else if (!result.ok && result.error) showBanner(t('Ошибка: {error}', { error: result.error }))
+            }).catch(folderError)
+          }
+        } else {
+          dispatchHotkey(action)
+        }
+        break
+      }
+    }
+  }
+}
 
 async function renderMidiSection(): Promise<void> {
   const status = $('midi-status')
-  if (!('requestMIDIAccess' in navigator)) {
-    status.textContent = t('MIDI в этой сборке недоступен.')
-    return
-  }
   try {
-    midiEnabled = await window.api.midi.getEnabled()
-    if (!midiAccess) {
-      midiAccess = await navigator.requestMIDIAccess({ sysex: false })
-      midiAccess.onstatechange = () => renderMidiList()
-    }
+    await initializeMidi()
+    renderMidiList()
   } catch (err) {
     status.textContent = t('Нет доступа к MIDI: {error}', { error: err instanceof Error ? err.message : String(err) })
-    return
   }
-  renderMidiList()
 }
 
 function renderMidiList(): void {
@@ -6212,6 +6596,7 @@ function renderMidiList(): void {
   const inputs = [...midiAccess.inputs.values()].filter((i) => i.state === 'connected')
   const names = new Set(inputs.map((i) => i.name ?? ''))
   list.textContent = ''
+  midiDots.clear()
 
   const row = (name: string, meta: string, present: boolean, input?: MIDIInput): void => {
     const el = document.createElement('label')
@@ -6233,12 +6618,7 @@ function renderMidiList(): void {
     info.textContent = meta
     el.append(cb, dot, title, info)
     list.append(el)
-    if (input) {
-      input.onmidimessage = () => {
-        dot.classList.add('hit')
-        requestAnimationFrame(() => requestAnimationFrame(() => dot.classList.remove('hit')))
-      }
-    }
+    if (input) midiDots.set(input, dot)
   }
 
   for (const i of inputs) row(i.name ?? t('без имени'), i.manufacturer ?? '', true, i)
@@ -7023,6 +7403,58 @@ function setupSpeakerSplitters(): void {
 }
 
 // Draggable splitter for the bottom bar height (persisted per-window in localStorage).
+function setupPlaylistResize(): void {
+  const grip = $('playlist-splitter')
+  const grid = grip.parentElement!
+  const playlist = grid.querySelector<HTMLElement>('.playlist')!
+  const storageKey = 'cuedeck.playlistWidth'
+  const min = 120
+  let drag: { pointerId: number; x: number; width: number } | null = null
+
+  const maxWidth = (): number => Math.max(min, Math.floor((grid.clientWidth - 24) * 0.45))
+  const applyWidth = (width: number): void => {
+    grid.style.setProperty('--playlist-width', `${Math.max(min, Math.min(maxWidth(), Math.round(width)))}px`)
+  }
+  const saveWidth = (): void => {
+    try { localStorage.setItem(storageKey, grid.style.getPropertyValue('--playlist-width')) } catch { /* storage unavailable */ }
+  }
+  try {
+    const saved = localStorage.getItem(storageKey)
+    if (saved && /^\d+px$/.test(saved)) grid.style.setProperty('--playlist-width', saved)
+  } catch { /* storage unavailable */ }
+
+  const updateAria = (): void => {
+    grip.setAttribute('aria-valuemin', String(min))
+    grip.setAttribute('aria-valuemax', String(maxWidth()))
+    grip.setAttribute('aria-valuenow', String(playlist.offsetWidth))
+  }
+  new ResizeObserver(updateAria).observe(grid)
+  new ResizeObserver(updateAria).observe(playlist)
+  grip.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || drag) return
+    event.preventDefault()
+    drag = { pointerId: event.pointerId, x: event.clientX, width: playlist.offsetWidth }
+    grip.setPointerCapture(event.pointerId)
+    grip.classList.add('dragging')
+  })
+  grip.addEventListener('pointermove', event => {
+    if (drag?.pointerId === event.pointerId) applyWidth(drag.width + event.clientX - drag.x)
+  })
+  grip.addEventListener('lostpointercapture', event => {
+    if (drag?.pointerId !== event.pointerId) return
+    drag = null
+    grip.classList.remove('dragging')
+    saveWidth()
+  })
+  grip.addEventListener('keydown', event => {
+    if (event.code !== 'ArrowLeft' && event.code !== 'ArrowRight') return
+    event.preventDefault()
+    event.stopPropagation()
+    applyWidth(playlist.offsetWidth + (event.code === 'ArrowRight' ? 16 : -16))
+    saveWidth()
+  })
+}
+
 function setupBottomBarResize(): void {
   const bottom = $('op-bottombar')
   const handle = document.createElement('div')
@@ -7094,12 +7526,17 @@ async function bootstrap(): Promise<void> {
   }
   setupOperatorControls()
   setupKeyboard()
-  if (isOperator) setupFramePlayerFocus()
+  if (isOperator) {
+    setupFramePlayerFocus()
+    loadMidiHotkeys()
+    void initializeMidi().catch(() => undefined)
+  }
   setupFileDrop()
   if (role === 'speaker') setupSpeakerSplitters()
   if (isOperator) {
     buildOperatorBottomBar()
     beginAudienceTimerEdit = setupAudienceTimerUi(() => openSettings('audience-timer'), showBanner)
+    setupPlaylistResize()
     setupBottomBarResize()
     initStreamUi()
     // Кадры мониторов выходов (~2 fps с окон суфлёра/зала)
@@ -7131,7 +7568,13 @@ async function bootstrap(): Promise<void> {
     }).catch(() => undefined)
   }
 
+  const dxvOverlayView = new DxvOverlayView(currentCanvas.parentElement!)
+  dxvOverlayView.update(getState().dxvOverlay)
+  if (isOperator) {
+    $<HTMLButtonElement>('dxv-overlay-btn').addEventListener('click', () => void toggleDxvOverlay())
+  }
   subscribe((state, patch) => {
+    dxvOverlayView.update(state.dxvOverlay)
     handleStateChange(state, patch).catch((err) => showBanner(t('Ошибка: {error}', { error: err.message })))
   })
 
@@ -7154,6 +7597,7 @@ async function bootstrap(): Promise<void> {
     if (initial.preview.path) {
       prevPreviewPath = initial.preview.path
       prevPreviewSha1 = initial.preview.sha1
+      prevPreviewHtmlDeckId = initial.preview.htmlDeckId
       await loadPreviewFile()
     }
   }
@@ -7224,6 +7668,10 @@ async function bootstrap(): Promise<void> {
     sizeFrame = requestAnimationFrame(() => {
       lastRenderedSlide = -1
       void renderCurrent().then(() => updateMediaOverlay(getState())).catch(() => undefined)
+      if (isOperator) {
+        previewLastRenderedSlide = -1
+        void renderPreview().catch(() => undefined)
+      }
     })
   })
   deckSizeObserver.observe(currentCanvas.parentElement!)

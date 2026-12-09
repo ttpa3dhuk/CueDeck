@@ -1,3 +1,4 @@
+import { isAudioFile } from '../src/shared/audio-file'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
@@ -102,6 +103,7 @@ describe('input mute', () => {
 
 describe('actual TAKE input mute transfer', () => {
   const source = readFileSync(join(__dirname, '../src/main/ipc.ts'), 'utf8')
+  const videoCut = source.slice(source.indexOf('function videoCutNeedsFrame('), source.indexOf('async function openFile('))
   const take = source.slice(source.indexOf("  ipcMain.handle('preview:take',"), source.indexOf("  ipcMain.handle('preview:set-fade-ms',"))
 
   it.each(['video', 'pdf', 'pptx', 'image', 'live'] as const)('takes %s input mute and preserves it on the swapped preview', kind => {
@@ -109,7 +111,8 @@ describe('actual TAKE input mute transfer', () => {
     store.patch({ sourceMuted: true })
     store.patchPreview({ sourceMuted: false })
     let handler!: (event: unknown) => void
-    runInNewContext(ts.transpile(take), {
+    runInNewContext(ts.transpile(videoCut + take), {
+      isAudioFile,
       ipcMain: { handle: (_: string, fn: typeof handler) => { handler = fn } }, store,
       programOpenGeneration: 0, previewOpenGeneration: 0, pendingDeckLoads: 0,
       randomUUID: () => 'take', sanitizeTakeFadeMs: () => 0, recoveryTakeFrame,
@@ -129,6 +132,7 @@ describe('actual TAKE input mute transfer', () => {
 
 describe('actual source load and IPC wiring', () => {
   const source = readFileSync(join(__dirname, '../src/main/ipc.ts'), 'utf8')
+  const videoCut = source.slice(source.indexOf('function videoCutNeedsFrame('), source.indexOf('async function openFile('))
 
   it.each(['video', 'pdf', 'pptx', 'image', 'live', 'list'] as const)('loads %s mute on both decks and resets it for a loose file', async kind => {
     for (const deck of ['program', 'preview']) {
@@ -138,7 +142,8 @@ describe('actual source load and IPC wiring', () => {
       const start = source.indexOf(deck === 'program' ? 'async function openFile(' : 'async function loadPreview(')
       const end = source.indexOf(deck === 'program' ? '/** Load a file into' : '/** Entering a PPTX slide', start)
       const functionName = deck === 'program' ? 'openFile' : 'loadPreview'
-      const load = runInNewContext(ts.transpile(source.slice(start, end)) + `\n${functionName}`, {
+      const load = runInNewContext(ts.transpile(videoCut + source.slice(start, end)) + `\n${functionName}`, {
+        isAudioFile, randomUUID: () => 'cut',
         store, inspectFile: async () => ({ kind: kind === 'list' ? 'video' : kind, sha1: 'sha', totalSlides: 1, notes: {}, slideMedia: [] }),
         programOpenGeneration: 0, previewOpenGeneration: 0, pendingDeckLoads: 0,
         stopListPlayback: vi.fn(), entryVideoRange, reusedVideoDuration, initialSlideVideo,
@@ -150,7 +155,16 @@ describe('actual source load and IPC wiring', () => {
       expect(await load('/loose.mp4')).toMatchObject({ ok: true })
       expect(deck === 'program' ? store.get().sourceMuted : store.get().preview.sourceMuted).toBe(false)
       expect(store.get().video.muted).toBe(true)
+      if (deck === 'preview' && kind === 'video') {
+        expect(store.get().preview.video.playing).toBe(false)
+        expect(await load('/same.mp4', { playlistId: 'b', autoPlayVideo: true })).toMatchObject({ ok: true })
+        expect(store.get().preview.video.playing).toBe(true)
+        expect(store.get().preview.video.anchorAt).not.toBeNull()
+        expect(await load('/music.mp3', { playlistId: 'b', autoPlayVideo: true })).toMatchObject({ ok: true })
+        expect(store.get().preview.video.playing).toBe(false)
+      }
       if (deck === 'program' && kind === 'video') {
+        expect(store.get().takeTransition).toMatchObject({ durationMs: 0, holdUntilReady: true })
         expect(await load('/same.mp4', { playlistId: 'b', autoPlayVideo: true })).toMatchObject({ ok: true })
         expect(store.get().video.playing).toBe(true)
         expect(store.get().video.anchorAt).not.toBeNull()

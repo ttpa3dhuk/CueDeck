@@ -1,3 +1,6 @@
+import { DxvOverlayView } from '../shared/dxv-overlay-view'
+import { DxvPlayback } from '../shared/dxv-playback'
+import { HtmlDeckView } from '../shared/html-deck'
 import { ProgramAudioCapture } from '../shared/program-audio-capture'
 import { startAudioPlayerOutput } from '../shared/audio-player-output'
 import { isAudioFile } from '../../shared/audio-file'
@@ -84,6 +87,8 @@ function retainAudienceVideo(video: HTMLVideoElement): HTMLVideoElement | null {
   return video
 }
 
+const dxvProgram = new DxvPlayback(canvas, 'program', () => getState().video)
+
 function bindAudienceVideo(video: HTMLVideoElement): void {
   rejectAudioOnlyVideo(video, () => {
     if (video === slideVideo || video === mediaOverlay) void window.api.video.pause()
@@ -93,6 +98,8 @@ function bindAudienceVideo(video: HTMLVideoElement): void {
     if (video === slideVideo && getState().fileKind === 'video') {
       window.api.diag.log('error', 'Program video failed', mediaErrorInfo(video))
       video.classList.add('hidden')
+      const s = getState()
+      void dxvProgram.open(s.pdfPath, s.pdfSha1)
     } else if (video === mediaOverlay) {
       window.api.diag.log('error', 'Slide video failed', mediaErrorInfo(video))
       overlayFailedSrc = overlaySrc
@@ -104,9 +111,9 @@ const slidePaint = new SlidePaintTracker()
 
 function programFrameReady(): boolean {
   const s = getState()
-  if (s.fileKind === 'video') return programVideoReady(slideVideo)
+  if (s.fileKind === 'video') return dxvProgram.ready || programVideoReady(slideVideo)
   if (s.fileKind === 'live') return liveVideo.readyState >= 2
-  if (s.fileKind === 'image') return slideImage.complete && slideImage.naturalWidth > 0
+  if (s.fileKind === 'image' || s.fileKind === 'html') return slideImage.complete && slideImage.naturalWidth > 0
   if (!docLoaded || slidePaint.pending || lastRenderedSlide !== s.currentSlide) return false
   if (!slideGifs.ready() || s.slideMedia.some(media => media.slide === s.currentSlide && media.interactive) && !slideInteractive.settled() ||
     visitedLinkCrops(s, s.currentSlide).length > 0 && !slideVisitedLinks.settled()) return false
@@ -205,6 +212,7 @@ function applyLive(state: AppState): void {
 }
 
 function unloadVideo(): void {
+  dxvProgram.clear()
   releaseProgramVideo(slideVideo)
   if (slideVideo.src) {
     slideVideo.pause()
@@ -296,7 +304,11 @@ function updateMediaOverlay(state: AppState): void {
   }
 }
 
+const programHtml = new HtmlDeckView()
+
 async function loadFile(): Promise<void> {
+  dxvProgram.clear()
+  programHtml.clear()
   takeFade.clearNative()
   clearDocument()
   // Внутри списка с наплывом уходящий кадр ещё нужен нижнему слою.
@@ -336,6 +348,12 @@ async function loadFile(): Promise<void> {
   }
 
   unloadVideo()
+
+  if (state.fileKind === 'html') {
+    canvas.classList.add('hidden')
+    programHtml.show(slideImage, 'program')
+    return
+  }
 
   const data = await window.api.pdf.read()
   if (stale()) return
@@ -461,6 +479,7 @@ async function applyState(state: AppState, patch: Partial<AppState> | null): Pro
       clearDocument()
       takeFade.clearNative()
       lastRenderedSlide = -1
+      programHtml.clear()
       disposeSlideImage()
       unloadVideo()
       slideImage.classList.add('hidden')
@@ -471,6 +490,7 @@ async function applyState(state: AppState, patch: Partial<AppState> | null): Pro
     lastFilePath = state.pdfPath
     await loadFile()
   } else if (state.fileKind === 'video') {
+    dxvProgram.sync(state.video)
     slideVideo.muted = shouldMute(state, 'audience')
     if (state.audioOutputId !== lastSinkId) {
       lastSinkId = state.audioOutputId
@@ -506,7 +526,10 @@ async function bootstrap(): Promise<void> {
   bindAudienceVideo(slideVideo)
   bindAudienceVideo(mediaOverlay)
 
+  const dxvOverlayView = new DxvOverlayView(document.body)
+  dxvOverlayView.update(getState().dxvOverlay)
   subscribe((state, patch) => {
+    dxvOverlayView.update(state.dxvOverlay)
     if (patch && Object.hasOwn(patch, 'takeTransition')) {
       takeFade.begin(patch.takeTransition ?? null, state.preview.path === lastFilePath)
     } else if (!state.pdfPath || (patch && Object.hasOwn(patch, 'currentSlide'))) {

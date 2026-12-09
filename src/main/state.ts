@@ -89,6 +89,7 @@ export function initialState(): AppState {
     slideTakeMode: 'from-start',
     takeFadeMs: DEFAULT_TAKE_FADE_MS,
     takeTransition: null,
+    dxvOverlay: null,
     notesFontSize: 18,
     notes: {},
     layout: 'solo',

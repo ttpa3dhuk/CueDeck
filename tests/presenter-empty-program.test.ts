@@ -15,6 +15,7 @@ function harness() {
     currentVideo: video, releaseProgramVideo: vi.fn(), disposeCurrentImage: vi.fn(),
     takeFade: { begin: vi.fn(), cancel: vi.fn(), reveal: vi.fn().mockResolvedValue(undefined), clearNative: vi.fn() }, isOperator: true,
     clearDocument: vi.fn(async () => {}), shouldReloadProgramDocument,
+    programHtml: { clear: vi.fn() },
     showBanner: vi.fn(), t: (x: string) => x, applyState: vi.fn(), applyProgramLive: vi.fn(),
     applyPreviewLive: vi.fn(), attachMeters: vi.fn(), handlePreviewChange: vi.fn(async () => {}),
     loadCurrentFile: vi.fn(async () => {}), renderCurrent: vi.fn(async () => {}),
@@ -47,6 +48,7 @@ it('empty program releases native decoder/mirror and invalidates pending loads',
   expect(h.d.takeFade.cancel).toHaveBeenCalled()
   expect(h.d.takeFade.clearNative).toHaveBeenCalledOnce()
   expect(h.d.clearDocument).toHaveBeenCalledOnce()
+  expect(h.d.programHtml.clear).toHaveBeenCalledOnce()
 })
 it('reopening the same path after New reloads it; repeated empty patches do not release again', async () => {
   const h = harness()

@@ -36,6 +36,17 @@ describe('saveProjectFile + loadProjectFile', () => {
     await saveProjectFile(path, { playlist, keyVisualPath: null })
     expect((await loadProjectFile(path)).playlist).toEqual(playlist)
   })
+  it('preserves card colors and ignores unknown colors', async () => {
+    const path = join(dir, 'colors.pdpres')
+    await saveProjectFile(path, { playlist: [entry({ color: 'blue' }), entry({ id: 'plain' })], keyVisualPath: null })
+    const saved = JSON.parse(await readFile(path, 'utf8'))
+    saved.playlist[1].color = 'unknown'
+    await writeFile(path, JSON.stringify(saved))
+    const { playlist } = await loadProjectFile(path)
+    expect(playlist[0].color).toBe('blue')
+    expect(playlist[1].color).toBeUndefined()
+  })
+
   it('roundtrip: что сохранили, то и загрузили', async () => {
     const path = join(dir, 'show.pdpres')
     const playlist = [entry(), entry({ id: 'id-2', kind: 'video', filePath: '/v.mp4', fileName: 'v.mp4', displayName: 'Ролик' })]
@@ -44,6 +55,22 @@ describe('saveProjectFile + loadProjectFile', () => {
     const loaded = await loadProjectFile(path)
     expect(loaded.playlist).toEqual(playlist)
     expect(loaded.keyVisualPath).toBe('/kv.png')
+  })
+
+  it('keeps canvas sizes per HTML card and drops invalid sizes', async () => {
+    const path = join(dir, 'html.pdpres')
+    const wide = entry({
+      id: 'wide', kind: 'html', filePath: join(dir, 'wide.html'), fileName: 'wide.html',
+      htmlCanvasSize: { width: 3024, height: 840 },
+    })
+    const legacy = entry({ id: 'legacy', kind: 'html', filePath: '/d/legacy.htm' })
+    const invalid = { ...wide, id: 'invalid', htmlCanvasSize: { width: 4096, height: 4096 } }
+    await saveProjectFile(path, { playlist: [wide, legacy, invalid], keyVisualPath: null })
+
+    const loaded = await loadProjectFile(path)
+    expect(loaded.playlist[0]).toEqual(wide)
+    expect(loaded.playlist[1].htmlCanvasSize).toBeUndefined()
+    expect(loaded.playlist[2].htmlCanvasSize).toBeUndefined()
   })
 
   it('атомарная запись: tmp-файлов после сохранения не остаётся', async () => {

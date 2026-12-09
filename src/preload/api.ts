@@ -1,3 +1,4 @@
+import type { HtmlCanvasSize, HtmlDeckFrame, HtmlDeckInput, HtmlDeckSlot } from '../shared/html-deck.js'
 import type { DeckFileData } from '../shared/pdf-source.js'
 // Canonical state types live in src/shared/types.ts (shared with the main
 // process). Renderers keep importing them from this module.
@@ -144,6 +145,10 @@ export interface PresenterApi {
     onFull(cb: (full: AppState) => void): Unsubscribe
   }
   setStandaloneFit(deck: 'program' | 'preview', fit: LiveFit): Promise<void>
+  htmlDeck: {
+    frame(slot: HtmlDeckSlot, revision: number): Promise<HtmlDeckFrame | null>
+    input(slot: HtmlDeckSlot, deckId: string, event: HtmlDeckInput): void
+  }
   pdf: {
     openDialog(): Promise<OpenPdfResult>
     openPath(path: string): Promise<OpenPdfResult>
@@ -179,6 +184,7 @@ export interface PresenterApi {
     prev(): Promise<void>
     clear(): Promise<void>
     take(transition?: 'fade'): Promise<void>
+    toggleDxvOverlay(entryId?: string): Promise<boolean>
     setFadeMs(ms: number): Promise<void>
     setVideoTakeMode(mode: VideoTakeMode): Promise<void>
     /** С какого слайда TAKE выдаёт презентацию: с первого или с текущего в превью (Б-3). */
@@ -371,6 +377,7 @@ export interface PresenterApi {
     renameFolder(id: string, name: string): Promise<void>
     removeFolder(id: string, removeContents?: boolean): Promise<void>
     setFolder(id: string, folderId: string | null): Promise<void>
+    setColor(ids: string[], color: import('../shared/playlist-colors.js').PlaylistColor | null): Promise<void>
     setFolders(ids: string[], folderId: string | null): Promise<void>
     setFolderCollapsed(id: string, collapsed: boolean): Promise<void>
     remove(id: string): Promise<void>
@@ -379,9 +386,10 @@ export interface PresenterApi {
     reorder(ids: string[]): Promise<void>
     update(id: string, payload: { displayName?: string; speakerName?: string; durationMs?: number; liveFit?: LiveFit; loop?: boolean; slideFadeMs?: number; slideFadeMode?: 'file' | 'custom' | 'cut' }): Promise<void>
     /** Load entry into the off-air preview deck (safe; does not touch the audience feed). */
+    setHtmlCanvasSize(id: string, size: HtmlCanvasSize): Promise<boolean>
     activate(id: string): Promise<OpenPdfResult>
     /** Load entry straight to the program/audience feed (double-click / Take-now). */
-    activateLive(id: string): Promise<OpenPdfResult>
+    activateLive(id: string, play?: boolean): Promise<OpenPdfResult>
     setCompact(value: boolean): Promise<void>
     setAutoAdvance(value: boolean): Promise<void>
     /** Перепроверить материалы на диске; помечает пропавшие в state.missingIds. */

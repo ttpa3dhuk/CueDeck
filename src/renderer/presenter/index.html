@@ -2,7 +2,7 @@
 <html lang="ru">
   <head>
     <meta charset="UTF-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' cuedeck-media://document; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; img-src 'self' data: blob: cuedeck-media:; media-src 'self' blob: mediastream: cuedeck-media:;" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' cuedeck-media://document cuedeck-media://dxv-preview; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; img-src 'self' data: blob: cuedeck-media:; media-src 'self' blob: mediastream: cuedeck-media:;" />
     <title>CueDeck</title>
     <link rel="stylesheet" href="./style.css" />
   </head>
@@ -137,6 +137,7 @@
             Список пуст. Жми «+ Добавить», чтобы загрузить PDF спикеров.
           </div>
         </aside>
+        <div id="playlist-splitter" class="playlist-splitter op-only" role="separator" aria-label="Ширина плейлиста" aria-orientation="vertical" tabindex="0"></div>
         <section id="current-slide" class="current-slide" data-frame-player="program" tabindex="-1">
           <div id="audience-timer-preview" class="op-only hidden"></div>
           <div class="deck-label program op-only">
@@ -191,6 +192,7 @@
               <option value="cover">⛶ заполнить (обрезать)</option>
               <option value="fill">↔ растянуть</option>
             </select>
+            <button type="button" id="dxv-overlay-btn" class="video-take-mode hidden">Поверх эфира</button>
             <div id="take-controls" class="take-controls">
               <button id="take-btn" class="take-btn" title="Выдать превью в эфир" disabled>ЭФИР ▶</button>
               <div class="fade-controls">
@@ -854,8 +856,8 @@
               <div class="live-field" id="pptx-backend-row">
                 <label class="live-field-label" for="pptx-backend">Импорт PPTX</label>
                 <select id="pptx-backend">
+                  <option value="powerpoint-static">PowerPoint</option>
                   <option value="libreoffice">LibreOffice</option>
-                  <option value="powerpoint-static">PowerPoint (эксперимент)</option>
                 </select>
                 <p class="audio-hint compact">Движок для новых PPTX. Уже добавленные файлы сохраняют свой движок. Выбор сохраняется после перезапуска.</p>
               </div>

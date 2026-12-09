@@ -1,3 +1,5 @@
+import { decodeDxvFrames, probeDxv } from './dxv-decoder.js'
+import { HTML_DECK_SCHEME } from './html-deck.js'
 import { cachedPdfPathFor } from './pptx-converter.js'
 import { resolvePdfDocument } from './pdf-source.js'
 import { registerSharedPdfFrames, resolveSharedPdf } from './shared-pdf.js'
@@ -7,7 +9,7 @@ import { registerAudienceOutputIpc } from './audience-output.js'
 import { startupTestScreenAllowed } from '../shared/test-screen.js'
 import { setPptxBackend } from './presentation-preparation.js'
 import { getPptxBackend, getStartupSettings } from './display-mapping.js'
-import { app, BrowserWindow, ipcMain, Menu, protocol, screen, session, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, powerSaveBlocker, protocol, screen, session, shell, systemPreferences } from 'electron'
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -110,6 +112,7 @@ store.onChange((state, patch) => {
 // over a streaming, Range-capable scheme without pulling the whole file into
 // memory (unlike images/PDF which go through pdf:read).
 protocol.registerSchemesAsPrivileged([
+  { scheme: HTML_DECK_SCHEME, privileges: { standard: true, secure: true } },
   {
     scheme: MEDIA_SCHEME,
     privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true },
@@ -135,6 +138,43 @@ async function handleMediaRequest(request: Request): Promise<Response> {
   const url = new URL(request.url)
   const segments = url.pathname.split('/').filter(Boolean)
   const token = url.searchParams.get('v')
+
+  if (url.hostname === 'dxv-preview') {
+    const currentDeck = () => {
+      const current = store.get()
+      switch (url.searchParams.get('deck')) {
+        case 'program': return { kind: current.fileKind, path: current.pdfPath, sha1: current.pdfSha1 }
+        case 'overlay': {
+          const overlay = current.dxvOverlay
+          return overlay && url.searchParams.get('id') === overlay.id
+            ? { kind: 'video', path: overlay.path, sha1: overlay.sha1 }
+            : { kind: null, path: null, sha1: null }
+        }
+        default: return current.preview
+      }
+    }
+    const preview = currentDeck()
+    if (preview.kind !== 'video' || !preview.path || !token || token !== preview.sha1) {
+      return new Response(null, { status: 404 })
+    }
+    const ffmpeg = '/opt/homebrew/bin/ffmpeg'
+    try {
+      const video = await probeDxv('/opt/homebrew/bin/ffprobe', preview.path)
+      if (!video || currentDeck().sha1 !== token) return new Response(null, { status: 404 })
+      if (segments[0] === 'info') return Response.json(video, { headers: corsHeaders })
+      const start = Number(url.searchParams.get('start') ?? 0)
+      if (segments[0] !== 'frames' || !Number.isFinite(start) || start < 0 || start >= video.durationSec) {
+        return new Response(null, { status: 400 })
+      }
+      const stream = Readable.toWeb(Readable.from(
+        decodeDxvFrames(ffmpeg, preview.path, video, start, request.signal),
+        { objectMode: false, highWaterMark: 64 * 1024 },
+      )) as ReadableStream
+      return new Response(stream, { headers: { ...corsHeaders, 'Content-Type': 'application/octet-stream' } })
+    } catch {
+      return new Response(null, { status: 404 })
+    }
+  }
 
   let filePath: string | null = null
   if (url.hostname === 'audio-player') {
@@ -470,6 +510,12 @@ app.whenReady().then(async () => {
   // use the system language until the regular language picker is shown.
   setLang(getUiLang() ?? (app.getLocale().startsWith('ru') ? 'ru' : DEFAULT_LANG))
   if (await offerMacInstall()) return
+
+  if (process.platform === 'darwin') {
+    // Keep the display awake throughout the show, including static slides on battery.
+    const blockerId = powerSaveBlocker.start('prevent-display-sleep')
+    app.once('quit', () => powerSaveBlocker.stop(blockerId))
+  }
 
   protocol.handle(MEDIA_SCHEME, handleMediaRequest)
   // Internal frame-owner IPC is not exposed as a remote HTTP/OSC command.

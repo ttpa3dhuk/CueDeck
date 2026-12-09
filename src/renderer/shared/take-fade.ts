@@ -89,9 +89,9 @@ export class TakeFade {
   }
 
   begin(event: TakeTransition | null, oldVideoInPreview = false): void {
-    // Slide cuts still need a readiness barrier: load() clears the outgoing
-    // video frame before the next decoder has produced its first picture.
-    if (!event || (event.durationMs <= 0 && event.scope !== 'slide')) { this.cancel(); return }
+    // On a cut between videos, load() clears the old decoder before the new
+    // video has its first frame. Keep the snapshot through that interval.
+    if (!event || (event.durationMs <= 0 && event.scope !== 'slide' && !event.holdUntilReady)) { this.cancel(); return }
     // The frame occupies the padding box, excluding the visible deck border.
     const rect = paddingBox(this.host)
     if (!rect.width || !rect.height) { this.cancel(); return }

@@ -1,3 +1,5 @@
+import { sanitizeHtmlCanvasSize } from '../shared/html-deck.js'
+import { isPlaylistColor } from '../shared/playlist-colors.js'
 import { timerFont } from '../shared/timer-font.js'
 import { DEFAULT_TIMER_ADJUSTMENTS, timerAdjustments } from '../shared/timer-controls.js'
 import { sanitizeSlideFadeMs } from '../shared/slide-transition.js'
@@ -161,7 +163,7 @@ const STORE_DEFAULTS: PersistedShape = {
   audienceAlwaysOnTop: true,
   audioOutputId: null,
   previewAudioOutputId: null,
-  pptxBackend: 'libreoffice',
+  pptxBackend: process.platform === 'darwin' || process.platform === 'win32' ? 'powerpoint-static' : 'libreoffice',
   sofficePath: null,
   timerTickEnabled: false,
   timerGongEnabled: false,
@@ -413,9 +415,11 @@ export function getPlaylist(): PlaylistEntry[] {
       // после перезапуска у живого входа сбрасывался режим вписывания.
       ...(typeof v.folderId === 'string' ? { folderId: v.folderId } : {}),
     ...(v.liveFit ? { liveFit: v.liveFit as PlaylistEntry['liveFit'] } : {}),
+      ...(isPlaylistColor(v.color) ? { color: v.color } : {}),
       ...(v.loop ? { loop: true } : {}),
       ...(typeof v.sourceMuted === 'boolean' ? { sourceMuted: v.sourceMuted } : {}),
       ...(v.kind === 'pptx' && isPresentationBackend(v.pptxBackend) ? { pptxBackend: v.pptxBackend } : {}),
+      ...(v.kind === 'html' ? { htmlCanvasSize: sanitizeHtmlCanvasSize(v.htmlCanvasSize) } : {}),
       ...(typeof v.slideFadeMs === 'number' ? { slideFadeMs: sanitizeSlideFadeMs(v.slideFadeMs) } : {}),
       ...(Array.isArray(v.items) ? { items: v.items as PlaylistEntry['items'] } : {}),
       ...(typeof v.photoSec === 'number' ? { photoSec: v.photoSec } : {}),

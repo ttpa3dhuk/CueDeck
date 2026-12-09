@@ -317,7 +317,8 @@ body[data-role="speaker"] .notes { position: relative; }
    Playback stays outside the rendered picture and never changes its geometry.
    Playlist spans all rows. Right .sidebar is unused for operator. */
 body[data-role="operator"] .grid {
-  grid-template-columns: 260px minmax(0, 1fr) minmax(0, 1fr);
+  --playlist-default-width: 260px;
+  grid-template-columns: clamp(120px, var(--playlist-width, var(--playlist-default-width)), 45%) minmax(0, 1fr) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) 38px clamp(160px, var(--bottom-h, 220px), 60%);
   grid-auto-rows: unset;
   grid-template-areas:
@@ -328,15 +329,34 @@ body[data-role="operator"] .grid {
 /* Узкое окно оператора: место отдаёт плейлист, а не блок таймера */
 @media (max-width: 1500px) {
   body[data-role="operator"] .grid {
-    grid-template-columns: 200px minmax(0, 1fr) minmax(0, 1fr);
+    --playlist-default-width: 200px;
   }
 }
 @media (max-width: 1280px) {
   body[data-role="operator"] .grid {
-    grid-template-columns: 150px minmax(0, 1fr) minmax(0, 1fr);
+    --playlist-default-width: 150px;
   }
 }
 body[data-role="operator"] .playlist { grid-area: playlist; }
+.playlist-splitter {
+  grid-area: playlist;
+  justify-self: end;
+  width: 12px;
+  transform: translateX(100%);
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+}
+.playlist-splitter::after {
+  content: '';
+  width: 3px;
+  height: 56px;
+  border-radius: 2px;
+  background: var(--muted);
+}
+.playlist-splitter:is(:hover, :focus-visible, .dragging)::after { background: var(--accent); }
 body[data-role="operator"] #preview-slide { grid-area: preview; }
 body[data-role="operator"] #current-slide { grid-area: program; }
 body[data-role="operator"] #op-bottombar { grid-area: bottom; }
@@ -596,6 +616,7 @@ body[data-role="operator"] #output-monitors { grid-area: monitor; }
   cursor: pointer;
   font-variant-numeric: tabular-nums;
 }
+.hk-midi { min-width: 108px; }
 .hk-key.capturing { border-color: var(--accent); color: var(--accent); }
 .hk-key.off { color: var(--muted); font-weight: 400; }
 .hk-off {
@@ -919,6 +940,7 @@ body.remote-on .playlist-item .row::before {
   line-height: 1.4;
 }
 .playlist-item .kind-badge.kind-pdf { background: #c0d7ff; }
+.playlist-item .kind-badge.kind-html { background: #a9ddd9; }
 .playlist-item .kind-badge.kind-pptx { background: #ffc97a; }
 .playlist-item .kind-badge.kind-image { background: #b9e9b6; }
 .playlist-item .kind-badge.kind-video { background: #e0b3ff; }
@@ -2779,6 +2801,24 @@ html[lang="en"] {
 .folder-modal-choices { display: grid; gap: 10px; margin-top: 20px; }
 .folder-modal-choices .folder-choice { width: 100%; text-align: left; padding: 15px; border: 1px solid var(--border); border-radius: 8px; }
 .folder-danger { color: var(--danger); }
+[data-playlist-color="blue"] { --card-color: #3d82ed; }
+[data-playlist-color="cyan"] { --card-color: #159fa7; }
+[data-playlist-color="green"] { --card-color: #3c9b57; }
+[data-playlist-color="yellow"] { --card-color: #d3a82b; }
+[data-playlist-color="orange"] { --card-color: #d97732; }
+[data-playlist-color="purple"] { --card-color: #9c62da; }
+[data-playlist-color="pink"] { --card-color: #cc6494; }
+.playlist-item[data-playlist-color] {
+  background: color-mix(in srgb, var(--card-color) 27%, var(--panel-2));
+}
+.playlist-color-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 8px;
+  border-radius: 2px;
+  background: var(--card-color);
+}
 .playlist-item.selected { outline: 2px solid #b48aff; outline-offset: 1px; }
 .playlist-context { position: fixed; z-index: 10001; min-width: 190px; padding: 6px; border: 1px solid var(--border); background: var(--panel); border-radius: 8px; box-shadow: 0 8px 30px rgba(0,0,0,.3); }
 .playlist-context button { display: block; width: 100%; padding: 10px 12px; border: 0; text-align: left; background: transparent; }
@@ -3411,3 +3451,14 @@ body[data-theme] .current-slide .slide-video-menu-button:is(:hover, :active) { b
 
 #current-image, #preview-image, #current-image-under { width: 100%; height: 100%; }
 canvas.deck-fit-full-box { width: 100% !important; height: 100% !important; }
+
+.dxv-overlay-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  background: transparent;
+  z-index: 8;
+}

@@ -1,3 +1,5 @@
+import { sanitizeHtmlCanvasSize } from '../shared/html-deck.js'
+import { isPlaylistColor } from '../shared/playlist-colors.js'
 import { audioPlayerFiles, type AudioPlayerFiles } from '../shared/audio-file.js'
 import { readFile, rename, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
@@ -80,9 +82,11 @@ function migrateEntry(raw: unknown): PlaylistEntry | null {
     durationMs: Number(v.durationMs ?? 30 * 60 * 1000),
     ...(typeof v.folderId === 'string' ? { folderId: v.folderId } : {}),
     ...(v.liveFit ? { liveFit: v.liveFit as PlaylistEntry['liveFit'] } : {}),
+    ...(isPlaylistColor(v.color) ? { color: v.color } : {}),
     ...(v.loop ? { loop: true } : {}),
     ...(typeof v.sourceMuted === 'boolean' ? { sourceMuted: v.sourceMuted } : {}),
     ...(kind === 'pptx' && isPresentationBackend(v.pptxBackend) ? { pptxBackend: v.pptxBackend } : {}),
+    ...(kind === 'html' ? { htmlCanvasSize: sanitizeHtmlCanvasSize(v.htmlCanvasSize) } : {}),
     ...(typeof v.slideFadeMs === 'number' ? { slideFadeMs: sanitizeSlideFadeMs(v.slideFadeMs) } : {}),
     ...(['file', 'custom', 'cut'].includes(v.slideFadeMode as string) ? { slideFadeMode: v.slideFadeMode as PlaylistEntry['slideFadeMode'] } : {}),
     ...(Array.isArray(v.items) ? { items: v.items as PlaylistEntry['items'] } : {}),

@@ -12,6 +12,8 @@ export function sanitizeTakeFadeMs(value: unknown): number {
 export interface TakeTransition {
   id: string
   durationMs: number
+  /** Keep the outgoing picture on a cut until the next video has decoded a frame. */
+  holdUntilReady?: boolean
   /** In-place slide navigation keeps media on the program route. */
   scope?: 'slide'
   pushDirection?: import('./pptx-transition.js').PushDirection

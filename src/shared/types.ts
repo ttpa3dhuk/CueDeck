@@ -64,7 +64,7 @@ export type TimerPosition =
 
 // 'live' — не файл, а внешний источник (USB-капчер/камера); путь у него
 // псевдо-URI `live://…`, см. src/shared/live.ts.
-export type FileKind = 'pdf' | 'image' | 'pptx' | 'video' | 'live' | 'list'
+export type FileKind = 'pdf' | 'image' | 'pptx' | 'video' | 'live' | 'list' | 'html'
 
 /**
  * Элемент списка (kind='list'): фотография или ролик. Список — это пачка
@@ -323,7 +323,9 @@ export interface PlaylistFolder {
 }
 
 export interface PlaylistEntry {
+  color?: import('./playlist-colors.js').PlaylistColor
   pptxBackend?: import('./presentation-preparation.js').PresentationBackend
+  htmlCanvasSize?: import('./html-deck.js').HtmlCanvasSize
   /** Per-input audio switch, independent of the program mix mute. Missing = audible. */
   sourceMuted?: boolean
   folderId?: string
@@ -387,6 +389,8 @@ export interface DeckState {
   path: string | null
   sha1: string | null
   kind: FileKind | null
+  htmlDeckId?: string
+  htmlCanvasSize?: import('./html-deck.js').HtmlCanvasSize
   totalSlides: number
   currentSlide: number
   video: VideoState
@@ -425,6 +429,8 @@ export interface AppState {
   pdfPath: string | null
   pdfSha1: string | null
   fileKind: FileKind | null
+  htmlDeckId?: string
+  htmlCanvasSize?: import('./html-deck.js').HtmlCanvasSize
   totalSlides: number
   currentSlide: number
   slideMenuOpen?: boolean
@@ -477,6 +483,7 @@ export interface AppState {
   slideTakeMode: SlideTakeMode
   takeFadeMs: number
   takeTransition: TakeTransition | null
+  dxvOverlay: { path: string; sha1: string; id: string; at: number; durationSec: number } | null
   notesFontSize: number
   notes: Record<number, string>
   layout: Layout
