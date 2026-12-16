@@ -188,6 +188,8 @@ export interface VideoState {
    * frame step is much smaller than the usual 0.4 s correction.
    */
   seekSeq?: number
+  /** Changes when the deck loads a new playback instance, even at the same path. */
+  sourceRevision?: number
 }
 
 /** Прямоугольник видео-плейсхолдера в долях слайда; может выходить за его границы. */

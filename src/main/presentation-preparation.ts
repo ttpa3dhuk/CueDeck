@@ -13,6 +13,7 @@ import { log } from './diag.js'
 import { localPptxCacheDir, pptxReadCacheDir, registerPreparedRoot, useProjectCache } from './project-cache.js'
 import { cachedPdfPathFor, findSoffice } from './pptx-converter.js'
 import { PresentationCache } from './presentation-preparation-cache.js'
+import { getPowerpointPath } from './display-mapping.js'
 import { powerpointVersion } from './powerpoint-version.js'
 import {
   PresentationPreparationQueue,
@@ -226,9 +227,13 @@ function createRuntime(): Runtime {
     cache,
     createWorker: () => new ElectronWorkerSession(),
     sofficePath: () => findSoffice(),
-    backend: async (filePath, preferred) => (preferred ?? pptxBackend) === 'powerpoint-static' && filePath.toLowerCase().endsWith('.pptx')
-      ? { backend: 'powerpoint-static', version: await powerpointVersion() ?? 'missing' }
-      : { backend: 'libreoffice', version: '' },
+    backend: async (filePath, preferred) => {
+      if ((preferred ?? pptxBackend) !== 'powerpoint-static' || !filePath.toLowerCase().endsWith('.pptx')) {
+        return { backend: 'libreoffice', version: '' }
+      }
+      const powerpointPath = getPowerpointPath()
+      return { backend: 'powerpoint-static', version: await powerpointVersion(powerpointPath) ?? 'missing', powerpointPath }
+    },
     language: () => getLang(),
     resolveProjectCache: (sha1, job) => projectCacheLookup(sha1, job),
     log: (level, message, error) => log[level](message, error),

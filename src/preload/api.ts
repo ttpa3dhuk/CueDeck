@@ -194,8 +194,8 @@ export interface PresenterApi {
       pause(): Promise<void>
       seek(sec: number): Promise<void>
       seekBy(deltaSec: number): Promise<void>
-      setDuration(sec: number): Promise<void>
-      ended(): Promise<void>
+      setDuration(sec: number, reportId: string): Promise<void>
+      ended(reportId: string): Promise<void>
     }
   }
   note: {
@@ -256,8 +256,8 @@ export interface PresenterApi {
     toggle(): Promise<void>
     seek(sec: number): Promise<void>
     seekBy(deltaSec: number): Promise<void>
-    setDuration(sec: number): Promise<void>
-    ended(): Promise<void>
+    setDuration(sec: number, reportId: string): Promise<void>
+    ended(reportId: string): Promise<void>
     setMuted(muted: boolean): Promise<void>
     /** Зациклить эфирный ролик (видео-заставка крутится, пока спикер на сцене). */
     setLoop(enabled: boolean): Promise<void>
@@ -464,6 +464,9 @@ export interface PresenterApi {
     remove(): Promise<{ ok: boolean; removed?: number; error?: string }>
   }
   pptx: {
+    powerpointStatus(): Promise<{ path: string | null; version: string | null }>
+    pickPowerpoint(): Promise<'ok' | 'invalid' | 'cancelled'>
+    resetPowerpoint(): Promise<void>
     readGif(file: string, sha: string, deck: 'program' | 'preview'): Promise<Uint8Array | null>
     followSlideLink(sha: string, from: number, target: number, shape?: string): Promise<void>
     followVideoLink(sha: string, from: number, target: number, shape?: string): Promise<void>

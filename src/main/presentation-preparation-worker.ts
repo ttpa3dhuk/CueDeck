@@ -129,6 +129,7 @@ async function run(request: Extract<PreparationWorkerRequest, { type: 'prepare' 
       backend: request.backend,
       stageDir: request.stageDir,
       identityBefore: staged.identityBefore,
+      powerpointPath: request.powerpointPath,
       sofficePath: request.sofficePath,
       timeoutMs: request.timeoutMs,
       signal: controller.signal,

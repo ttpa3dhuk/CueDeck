@@ -16,6 +16,13 @@ export class HtmlDeckView {
     let source = ''
     let deckId = ''
     let timer: ReturnType<typeof setTimeout> | undefined
+    const pressedKeys = new Map<string, { key: string; shift: boolean }>()
+    const releaseKeys = (): void => {
+      for (const key of pressedKeys.values()) {
+        window.api.htmlDeck.input(slot, deckId, { type: 'keyUp', ...key })
+      }
+      pressedKeys.clear()
+    }
     image.removeAttribute('src')
     image.classList.remove('hidden')
 
@@ -25,6 +32,7 @@ export class HtmlDeckView {
       if (frame) {
         const previous = source
         revision = frame.revision
+        if (deckId !== frame.deckId) releaseKeys()
         deckId = frame.deckId
         source = URL.createObjectURL(new Blob([frame.bytes as BlobPart], { type: 'image/jpeg' }))
         image.src = source
@@ -52,23 +60,42 @@ export class HtmlDeckView {
         const y = Math.floor((event.clientY - rect.top - (rect.height - height) / 2) * naturalHeight / height)
         window.api.htmlDeck.input(slot, deckId, { type: 'click', x, y, width: naturalWidth, height: naturalHeight })
       }, { signal })
-      for (const type of ['keydown', 'keyup'] as const) {
-        image.addEventListener(type, event => {
-          if (event.metaKey || event.ctrlKey || event.altKey || event.key === 'Tab') return
-          event.preventDefault()
-          event.stopPropagation()
-          window.api.htmlDeck.input(slot, deckId, {
-            type: type === 'keydown' ? 'keyDown' : 'keyUp', key: event.key, shift: event.shiftKey,
-          })
+      image.addEventListener('keydown', event => {
+        if (event.metaKey || event.ctrlKey || event.altKey || event.key === 'Tab') return
+        event.preventDefault()
+        event.stopPropagation()
+        const code = event.code || event.key
+        const pressed = pressedKeys.get(code)
+        if (!deckId || (event.repeat && !pressed)) {
           if (event.key === 'Escape') image.blur()
-        }, { signal })
-      }
+          return
+        }
+        const key = pressed ?? { key: event.key, shift: event.shiftKey }
+        pressedKeys.set(code, key)
+        window.api.htmlDeck.input(slot, deckId, { type: 'keyDown', ...key })
+        if (event.key === 'Escape') {
+          releaseKeys()
+          image.blur()
+        }
+      }, { signal })
+      image.addEventListener('keyup', event => {
+        const code = event.code || event.key
+        const key = pressedKeys.get(code)
+        if (!key) return
+        event.preventDefault()
+        event.stopPropagation()
+        pressedKeys.delete(code)
+        window.api.htmlDeck.input(slot, deckId, { type: 'keyUp', ...key })
+      }, { signal })
+      image.addEventListener('blur', releaseKeys, { signal })
+      window.addEventListener('blur', releaseKeys, { signal })
     }
 
     this.stop = () => {
       listeners.abort()
       clearTimeout(timer)
       if (interactive) {
+        releaseKeys()
         image.blur()
         image.removeAttribute('tabindex')
         delete image.dataset.htmlDeckInput

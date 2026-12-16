@@ -8,7 +8,7 @@
   </head>
   <body data-role="">
     <div id="kv-menu" class="kv-menu op-only" popover="manual" role="menu" tabindex="-1">
-      <button id="kv-clear-menu" type="button" role="menuitem" disabled>Убрать заставку</button>
+      <button id="kv-clear-menu" title="Убрать заставку" type="button" role="menuitem" disabled>Убрать заставку</button>
     </div>
     <div id="app" class="app">
       <header class="topbar">
@@ -28,15 +28,15 @@
           </div>
           <div class="topbar-right">
             <span id="timer-display" class="timer font-system green">00:00</span>
-            <button id="timer-toggle" class="op-only" title="Start/Pause (T)">▶</button>
-            <button id="timer-reset" class="op-only" title="Reset (R или Shift+T)">⟲</button>
+            <button id="timer-toggle" class="op-only" title="Пуск / пауза таймера суфлёра" aria-label="Пуск / пауза таймера суфлёра">▶</button>
+            <button id="timer-reset" class="op-only" title="Сброс таймера суфлёра" aria-label="Сброс таймера суфлёра">⟲</button>
             <div class="keyvisual-section op-only" title="Заставка для Blackout — что увидит зал вместо чёрного экрана">
               <span class="kv-label">Заставка</span>
               <div id="kv-preview" class="kv-preview kv-empty"></div>
               <button id="kv-set" class="toolbar-icon" title="Выбрать заставку. Правый клик — убрать." aria-label="Выбрать заставку" aria-haspopup="menu" aria-controls="kv-menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1"/><path d="m3 16 5-5 4 4 3-3 6 6"/></svg></button>
             </div>
-            <button id="blackout-toggle" class="op-only" title="Blackout (B)">⬛</button>
-            <button id="audience-output-toggle" class="op-only audience-output-toggle" type="button" aria-pressed="true">Зал вкл</button>
+            <button id="blackout-toggle" class="op-only" title="Показать заставку или чёрный экран в зале" aria-label="Показать заставку или чёрный экран в зале">⬛</button>
+            <button id="audience-output-toggle" class="op-only audience-output-toggle" title="Показать или скрыть окно зала" type="button" aria-pressed="true">Зал вкл</button>
           </div>
         </div>
         <div class="topbar-row timer-controls op-only">
@@ -64,7 +64,7 @@
           </div>
           <div class="group">
             <label class="group-label">Режим</label>
-            <select id="mode-select">
+            <select id="mode-select" title="Режим таймера суфлёра">
               <option value="countdown">Таймер</option>
               <option value="stopwatch">Секундомер</option>
               <option value="clock">Часы</option>
@@ -72,17 +72,17 @@
           </div>
           <div class="group">
             <label class="group-label">Звук</label>
-            <label class="toggle" title="Тиканье последние 10 секунд отсчёта (звук у оператора)">
+            <label class="toggle" title="Тиканье в зале за 10 секунд до конца отсчёта">
               <input id="timer-tick-toggle" aria-label="Тиканье последних 10 секунд" type="checkbox" />
               <span aria-hidden="true">⏱</span>
             </label>
-            <label class="toggle" title="Гонг на нуле и на каждом круге цикла (звук у оператора; на суфлёре в конце всегда вспышка)">
+            <label class="toggle" title="Гонг в зале при завершении каждого отсчёта">
               <input id="timer-gong-toggle" aria-label="Гонг" type="checkbox" />
               <span aria-hidden="true">🔔</span>
             </label>
           </div>
           <div class="group">
-            <label class="toggle" title="Отсчёт перезапускается сам: 30с → гонг → снова 30с. Для кругов по 15/30 секунд.">
+            <label class="toggle" title="Автоматически повторять отсчёт таймера зала">
               <input id="timer-loop-toggle" aria-label="Повтор" type="checkbox" />
               <span aria-hidden="true">🔁</span>
             </label>
@@ -130,14 +130,14 @@
               <strong>LibreOffice не установлен</strong>
               <span>Нужен для конвертации новых презентаций. Готовый кэш открывается без него.</span>
             </div>
-            <button id="lo-install-btn" class="lo-btn">Как установить</button>
+            <button id="lo-install-btn" title="Как установить LibreOffice" class="lo-btn">Как установить</button>
           </div>
           <ol id="playlist-list" class="playlist-list"></ol>
           <div id="playlist-empty" class="playlist-empty">
             Список пуст. Жми «+ Добавить», чтобы загрузить PDF спикеров.
           </div>
         </aside>
-        <div id="playlist-splitter" class="playlist-splitter op-only" role="separator" aria-label="Ширина плейлиста" aria-orientation="vertical" tabindex="0"></div>
+        <div id="playlist-splitter" title="Потяните, чтобы изменить ширину плейлиста" class="playlist-splitter op-only" role="separator" aria-label="Ширина плейлиста" aria-orientation="vertical" tabindex="0"></div>
         <section id="current-slide" class="current-slide" data-frame-player="program" tabindex="-1">
           <div id="audience-timer-preview" class="op-only hidden"></div>
           <div class="deck-label program op-only">
@@ -164,7 +164,7 @@
               Перекодируй ролик в <b>MP4 (H.264&nbsp;+&nbsp;AAC)</b> — бесплатной программой <b>HandBrake</b>,
               пресет «Fast 1080p30».
             </div>
-            <button id="video-error-link" class="op-only">Открыть handbrake.fr</button>
+            <button id="video-error-link" title="Открыть сайт HandBrake для конвертации видео" class="op-only">Открыть handbrake.fr</button>
           </div>
           <div id="slide-placeholder" class="slide-placeholder">
             <div class="placeholder-title">В эфире пусто</div>
@@ -192,13 +192,13 @@
               <option value="cover">⛶ заполнить (обрезать)</option>
               <option value="fill">↔ растянуть</option>
             </select>
-            <button type="button" id="dxv-overlay-btn" class="video-take-mode hidden">Поверх эфира</button>
+            <button type="button" id="dxv-overlay-btn" title="Включить или снять наложение поверх эфира" class="video-take-mode hidden">Поверх эфира</button>
             <div id="take-controls" class="take-controls">
               <button id="take-btn" class="take-btn" title="Выдать превью в эфир" disabled>ЭФИР ▶</button>
               <div class="fade-controls">
                 <button id="fade-btn" class="take-btn" title="Плавно выдать превью в эфир" disabled>Fade</button>
                 <div class="fade-duration" title="Правая кнопка мыши — изменить длительность Fade">
-                  <input id="take-fade-ms" type="number" min="100" max="400" step="50" value="300" placeholder="100" readonly tabindex="-1" aria-label="Длительность Fade в миллисекундах" />
+                  <input id="take-fade-ms" title="Длительность Fade в миллисекундах" type="number" min="100" max="400" step="50" value="300" placeholder="100" readonly tabindex="-1" aria-label="Длительность Fade в миллисекундах" />
                   <span>мс</span>
                 </div>
               </div>
@@ -226,7 +226,7 @@
         </section>
         <section id="preview-playback" class="media-playback op-only">
           <div id="preview-video-controls" class="video-controls preview-controls hidden" data-frame-player="preview" tabindex="-1">
-            <button id="preview-video-play" title="Play / Pause превью">▶</button>
+            <button id="preview-video-play" title="Пуск / пауза видео в превью" aria-label="Пуск / пауза видео в превью">▶</button>
             <button id="preview-video-restart" title="В начало">⏮</button>
             <div id="preview-timeline" class="video-timeline" data-deck="preview">
               <div class="timeline-range hidden"></div>
@@ -247,7 +247,7 @@
         </section>
         <section id="program-playback" class="media-playback op-only">
           <div id="video-controls" class="video-controls op-only hidden" data-frame-player="program" tabindex="-1">
-            <button id="video-play" title="Play / Pause (Space)">▶</button>
+            <button id="video-play" title="Пуск / пауза видео в эфире" aria-label="Пуск / пауза видео в эфире">▶</button>
             <button id="video-restart" title="В начало">⏮</button>
             <div id="program-timeline" class="video-timeline" data-deck="program">
               <div class="timeline-range hidden"></div>
@@ -334,7 +334,7 @@
       <footer class="bottombar op-only">
         <div class="bottombar-left">
           <button id="stream-btn" class="stream-btn" title="Трансляция: площадки, ключи, качество"><span class="stream-btn-label">STREAM</span><span id="stream-btn-time" class="stream-btn-time"></span></button>
-          <button id="omt-btn" class="omt-btn"><span class="omt-btn-label">EXTERNAL</span><span id="omt-btn-tally" class="omt-btn-tally"></span></button>
+          <button id="omt-btn" title="Настроить внешние выходы" class="omt-btn"><span class="omt-btn-label">EXTERNAL</span><span id="omt-btn-tally" class="omt-btn-tally"></span></button>
           <span id="preparation-progress" class="hidden" role="status" aria-live="polite" title="Подготовка презентаций"></span>
 
         </div>
@@ -873,6 +873,14 @@
                 <button id="lo-settings-install">Установить LibreOffice…</button>
                 <button id="lo-settings-recheck">Проверить снова</button>
                 <button id="lo-settings-pick">Указать папку вручную…</button>
+              </div>
+              <div id="powerpoint-location" class="live-field hidden">
+                <span class="live-field-label">Microsoft PowerPoint</span>
+                <p id="powerpoint-location-status" class="audio-hint compact"></p>
+                <div class="remote-row">
+                  <button id="powerpoint-pick">Указать PowerPoint вручную…</button>
+                  <button id="powerpoint-reset" class="hidden">Искать PowerPoint автоматически</button>
+                </div>
               </div>
               <p id="lo-settings-paths" class="audio-hint compact hidden"></p>
               <div class="live-field">

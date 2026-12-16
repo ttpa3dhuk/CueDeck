@@ -1,5 +1,6 @@
 import type { VideoState } from '../../shared/types'
 import { videoPosition } from './video'
+import { dxvEnabled } from '../../shared/dxv-enabled'
 
 type DxvInfo = { width: number; height: number; fps: number; durationSec: number }
 type Source = { sha1: string; info: DxvInfo; playbackKey?: string }
@@ -32,7 +33,7 @@ export class DxvPlayback {
   }
 
   async open(path: string | null | undefined, sha1: string | null | undefined, id?: string): Promise<void> {
-    if (!sha1 || !path?.toLowerCase().endsWith('.mov')) return
+    if (!dxvEnabled || !sha1 || !path?.toLowerCase().endsWith('.mov')) return
     const generation = this.generation
     try {
       const query = new URLSearchParams({ v: sha1, deck: this.deck })
@@ -68,11 +69,14 @@ export class DxvPlayback {
 
     void (async () => {
       const response = await fetch(
-        `cuedeck-media://dxv-preview/frames?${this.query}&start=${start}`,
+        `cuedeck-media://dxv-preview/frames?${this.query}&start=${start}&packing=gzip`,
         { signal: controller.signal },
       )
       if (!response.ok || !response.body) throw new Error('DXV preview stream unavailable')
-      const reader = response.body.getReader()
+      const body = response.headers.get('Content-Type') === 'application/gzip'
+        ? response.body.pipeThrough(new DecompressionStream('gzip'))
+        : response.body
+      const reader = body.getReader()
       const frame = new ImageData(width, height)
       let filled = 0
       let index = 0

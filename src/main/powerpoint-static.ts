@@ -49,9 +49,10 @@ export function powerpointCacheSha(sourceSha1: string, version: string, platform
 }
 
 /** Never edits the source. The unique staged filename is the only presentation we close. */
-export async function exportPowerpointStatic(stagedPath: string, outputDir: string, outputSha: string, signal: AbortSignal | undefined, exchangeDir: string): Promise<string> {
+export async function exportPowerpointStatic(stagedPath: string, outputDir: string, outputSha: string, signal: AbortSignal | undefined, exchangeDir: string, selectedPath?: string | null): Promise<string> {
+  const application = selectedPath ?? appPath
   const windows = process.platform === 'win32'
-  if (windows ? !await powerpointWindowsVersion() : process.platform !== 'darwin' || !existsSync(appPath)) throw new PowerpointExportError('Microsoft PowerPoint не установлен', false, true) // i18n-ok: worker/main error
+  if (windows ? !await powerpointWindowsVersion(selectedPath) : process.platform !== 'darwin' || !existsSync(application)) throw new PowerpointExportError('Microsoft PowerPoint не установлен', false, true) // i18n-ok: worker/main error
   if (signal?.aborted) throw new PowerpointExportError('PowerPoint preparation cancelled')
   await mkdir(exchangeDir, { recursive: true })
   const uniqueBase = `cuedeck-${randomUUID()}`
@@ -83,14 +84,17 @@ export async function exportPowerpointStatic(stagedPath: string, outputDir: stri
       }
     }
   }
-  const opened = await command('/usr/bin/open', ['-g', '-a', appPath, uniquePath])
+  const opened = await command('/usr/bin/open', ['-g', '-a', application, uniquePath])
   if (opened.code !== 0) throw new PowerpointExportError(`PowerPoint не открыл копию: ${opened.stderr.trim()}`) // i18n-ok: worker/main error
   // After open(0), the presentation may still be loading. Even if cancelled,
   // wait for the export script to find and close this copy before releasing
   // the queue; an immediate "if exists" could miss a late-opened deck.
   // Do not kill osascript on cancellation: an already delivered AppleEvent may
   // continue after its sender exits. The worker waits for a definite result.
-  const exported = await command('/usr/bin/osascript', ['-e', script, basename(uniquePath), output])
+  const exportScript = selectedPath
+    ? script.replace('application "Microsoft PowerPoint"', () => 'application ' + JSON.stringify(application))
+    : script
+  const exported = await command('/usr/bin/osascript', ['-e', exportScript, basename(uniquePath), output])
   if (exported.code !== 0) throw new PowerpointExportError(`PowerPoint PDF: ${exported.stderr.trim() || exported.stdout.trim()}`, true)
   const target = join(outputDir, `${outputSha}.pdf`)
   const pending = `${target}.partial`

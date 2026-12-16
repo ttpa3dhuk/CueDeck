@@ -38,6 +38,7 @@ export interface WorkerPrepareInput {
   requestId: string
   filePath: string
   stageDir: string
+  powerpointPath?: string | null
   sofficePath: string | null
   backend: PresentationBackend
   backendVersion: string
@@ -93,7 +94,7 @@ export interface PreparationQueueOptions {
   createWorker: () => WorkerSession
   /** Путь к soffice и язык — из main, не из worker-окружения. */
   sofficePath: () => Promise<string | null>
-  backend?: (filePath: string, preferred?: PresentationBackend) => Promise<{ backend: PresentationBackend; version: string }>
+  backend?: (filePath: string, preferred?: PresentationBackend) => Promise<{ backend: PresentationBackend; version: string; powerpointPath?: string | null }>
   language: () => 'ru' | 'en'
   /** Проверить project-cache по уже посчитанному SHA1; null — готовить stage. */
   resolveProjectCache?: (sha1: string, job: PreparedJobView) => Promise<ProjectCacheDecision | null>
@@ -114,6 +115,7 @@ export interface PreparedJobView {
 interface Job extends PreparedJobView {
   backend: PresentationBackend
   backendVersion: string
+  powerpointPath?: string | null
   id: string
   identity: SourceIdentity
   generation: number
@@ -254,7 +256,7 @@ export class PresentationPreparationQueue {
     const forceLocalCache = options.forceLocalCache === true
     const cacheSourcePath = resolve(options.cacheSourcePath ?? canonical)
     const cacheProjectPath = options.cacheProjectPath === undefined ? null : options.cacheProjectPath
-    const { backend, version: backendVersion } = await this.backend(canonical, options.backend)
+    const { backend, version: backendVersion, powerpointPath } = await this.backend(canonical, options.backend)
     let identity: SourceIdentity
     try {
       identity = await sourceIdentity(canonical)
@@ -303,6 +305,7 @@ export class PresentationPreparationQueue {
       identity,
       backend,
       backendVersion,
+      powerpointPath,
       priority,
       forceLocalCache,
       cacheSourcePath,
@@ -418,6 +421,7 @@ export class PresentationPreparationQueue {
         requestId: job.id,
         filePath: job.filePath,
         stageDir: job.stageDir,
+        powerpointPath: job.powerpointPath,
         sofficePath,
         backend: job.backend,
         backendVersion: job.backendVersion,

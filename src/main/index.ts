@@ -1,4 +1,5 @@
-import { decodeDxvFrames, probeDxv } from './dxv-decoder.js'
+import { decodeDxvFrames, probeDxv, resolveDxvTools } from './dxv-decoder.js'
+import { dxvEnabled } from '../shared/dxv-enabled.js'
 import { HTML_DECK_SCHEME } from './html-deck.js'
 import { cachedPdfPathFor } from './pptx-converter.js'
 import { resolvePdfDocument } from './pdf-source.js'
@@ -9,11 +10,13 @@ import { registerAudienceOutputIpc } from './audience-output.js'
 import { startupTestScreenAllowed } from '../shared/test-screen.js'
 import { setPptxBackend } from './presentation-preparation.js'
 import { getPptxBackend, getStartupSettings } from './display-mapping.js'
+import { watchDisplayTopology } from './display-topology-events.js'
 import { app, BrowserWindow, ipcMain, Menu, powerSaveBlocker, protocol, screen, session, shell, systemPreferences } from 'electron'
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
+import { constants as zlibConstants, createGzip } from 'node:zlib'
 import { DONATE_URL, SUPPORT_URL } from '../shared/types.js'
 import { checkForUpdates } from './updater.js'
 import { showAboutDialog } from './about-dialog.js'
@@ -140,6 +143,7 @@ async function handleMediaRequest(request: Request): Promise<Response> {
   const token = url.searchParams.get('v')
 
   if (url.hostname === 'dxv-preview') {
+    if (!dxvEnabled) return new Response(null, { status: 404 })
     const currentDeck = () => {
       const current = store.get()
       switch (url.searchParams.get('deck')) {
@@ -157,20 +161,29 @@ async function handleMediaRequest(request: Request): Promise<Response> {
     if (preview.kind !== 'video' || !preview.path || !token || token !== preview.sha1) {
       return new Response(null, { status: 404 })
     }
-    const ffmpeg = '/opt/homebrew/bin/ffmpeg'
+    const tools = resolveDxvTools()
+    if (!tools) return new Response(null, { status: 404 })
     try {
-      const video = await probeDxv('/opt/homebrew/bin/ffprobe', preview.path)
+      const video = await probeDxv(tools.ffprobe, preview.path)
       if (!video || currentDeck().sha1 !== token) return new Response(null, { status: 404 })
       if (segments[0] === 'info') return Response.json(video, { headers: corsHeaders })
       const start = Number(url.searchParams.get('start') ?? 0)
       if (segments[0] !== 'frames' || !Number.isFinite(start) || start < 0 || start >= video.durationSec) {
         return new Response(null, { status: 400 })
       }
-      const stream = Readable.toWeb(Readable.from(
-        decodeDxvFrames(ffmpeg, preview.path, video, start, request.signal),
+      const source = Readable.from(
+        decodeDxvFrames(tools.ffmpeg, preview.path, video, start, request.signal),
         { objectMode: false, highWaterMark: 64 * 1024 },
-      )) as ReadableStream
-      return new Response(stream, { headers: { ...corsHeaders, 'Content-Type': 'application/octet-stream' } })
+      )
+      const packed = process.env.CUEDECK_DXV_GZIP === '1' && url.searchParams.get('packing') === 'gzip'
+      const output = packed
+        ? source.compose(createGzip({ level: 1, flush: zlibConstants.Z_SYNC_FLUSH }))
+        : source
+      const stream = Readable.toWeb(output, {
+        strategy: { highWaterMark: video.width * video.height * 4, size: chunk => chunk.byteLength },
+      }) as ReadableStream
+      const contentType = packed ? 'application/gzip' : 'application/octet-stream'
+      return new Response(stream, { headers: { ...corsHeaders, 'Content-Type': contentType } })
     } catch {
       return new Response(null, { status: 404 })
     }
@@ -469,13 +482,6 @@ async function bootLayout(): Promise<void> {
   saveMapping(store.get().layout, store.get().displayMap)
 }
 
-function watchDisplayChanges(): void {
-  const onChange = () => sendToOperator('display:topology-changed')
-  screen.on('display-added', onChange)
-  screen.on('display-removed', onChange)
-  screen.on('display-metrics-changed', onChange)
-}
-
 // Keep the escape route in main, on every window, including fullscreen outputs.
 // Use the physical key so the shortcut also works with a Cyrillic keyboard layout.
 app.on('browser-window-created', (_event, window) => {
@@ -559,9 +565,10 @@ app.whenReady().then(async () => {
   store.onChange((_state, patch) => {
     if (['layout', 'displayMap', 'audienceOutputEnabled', 'audienceWindowed', 'testScreen', 'outputMonitorsEnabled', 'audioOutputId', 'previewAudioOutputId'].some(key => key in patch)) buildMenu()
   })
-  screen.on('display-added', () => buildMenu())
-  screen.on('display-removed', () => buildMenu())
-  screen.on('display-metrics-changed', () => buildMenu())
+  watchDisplayTopology(screen, () => {
+    buildMenu()
+    if (!booting) sendToOperator('display:topology-changed')
+  })
   ipcMain.handle('menu:audio-outputs', (event, outputs: unknown) => {
     const op = getOperatorWindow()
     if (!op || event.sender !== op.webContents || event.senderFrame !== op.webContents.mainFrame) throw new Error('Operator window required')
@@ -673,7 +680,6 @@ app.whenReady().then(async () => {
   await bootNag()
   await bootLayout()
   booting = false
-  watchDisplayChanges()
   startOutputMonitor()
   initSyphonBridge()
   initSyphonGpuProbe()

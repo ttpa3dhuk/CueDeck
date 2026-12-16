@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, screen, shell, type WebContents } from 'electron'
 import { ReportMaterialSelection } from './report-materials.js'
+import { watchDisplayTopology } from './display-topology-events.js'
 import { buildRecoveryPackage, captureMarkerContext, readRecoveryProject, selectRecoveryMarker, type RecoveryPlan } from './report-recovery.js'
 import { t } from '../shared/i18n.js'
 import log from 'electron-log/main'
@@ -115,11 +116,10 @@ export function initDiag(): void {
 
   app.whenReady().then(() => {
     log.info(`дисплеи: ${describeDisplays()}`)
-    screen.on('display-added', () => log.warn(`display-added: ${describeDisplays()}`))
-    screen.on('display-removed', () => log.warn(`display-removed: ${describeDisplays()}`))
-    screen.on('display-metrics-changed', (_e, _d, metrics) =>
-      log.warn(`display-metrics-changed (${metrics.join(',')}): ${describeDisplays()}`),
-    )
+    watchDisplayTopology(screen, (event, metrics) => {
+      const label = event === 'display-metrics-changed' ? `${event} (${metrics.join(',')})` : event
+      log.warn(`${label}: ${describeDisplays()}`)
+    })
     watchState()
   })
 }

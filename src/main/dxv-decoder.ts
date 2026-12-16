@@ -1,7 +1,27 @@
 import { execFile, spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
+import { resolveFfprobeCommand } from './frame-timeline.js'
 
 const probeFile = promisify(execFile)
+
+/** DXV needs FFmpeg in addition to the probe shipped for frame stepping. */
+export function resolveDxvTools(): { ffmpeg: string; ffprobe: string } | null {
+  const configured = process.env.CUEDECK_FFMPEG?.trim()
+  if (configured) {
+    if (!isAbsolute(configured) || !existsSync(configured)) return null
+    return { ffmpeg: configured, ffprobe: resolveFfprobeCommand() }
+  }
+  if (process.platform !== 'darwin') return null
+
+  for (const directory of ['/opt/homebrew/bin', '/usr/local/bin']) {
+    const ffmpeg = join(directory, 'ffmpeg')
+    const ffprobe = join(directory, 'ffprobe')
+    if (existsSync(ffmpeg) && existsSync(ffprobe)) return { ffmpeg, ffprobe }
+  }
+  return null
+}
 
 export interface DxvVideo {
   width: number
@@ -15,7 +35,7 @@ export async function probeDxv(ffprobe: string, filePath: string): Promise<DxvVi
     '-v', 'error', '-select_streams', 'v:0',
     '-show_entries', 'stream=codec_name,width,height,avg_frame_rate,duration',
     '-of', 'json', filePath,
-  ], { timeout: 5000, maxBuffer: 64 * 1024 })
+  ], { timeout: 5000, maxBuffer: 64 * 1024, windowsHide: true })
   const stream = JSON.parse(stdout).streams?.[0]
   if (stream?.codec_name !== 'dxv') return null
 
@@ -44,7 +64,7 @@ export async function* decodeDxvFrames(
     '-nostdin', '-v', 'error', '-ss', String(startSec), '-i', filePath,
     '-map', '0:v:0', '-an', '-c:v', 'rawvideo', '-threads:v', '1',
     '-pix_fmt', 'rgba', '-fps_mode', 'passthrough', '-f', 'rawvideo', 'pipe:1',
-  ], { stdio: ['ignore', 'pipe', 'ignore'], signal })
+  ], { stdio: ['ignore', 'pipe', 'ignore'], signal, windowsHide: true })
   let failure: Error | undefined
   const closed = new Promise<number | null>(resolve => {
     child.once('error', error => { failure = error })

@@ -86,6 +86,7 @@ interface PersistedShape {
   previewAudioOutputId: string | null
   /** Путь к LibreOffice, указанный оператором вручную (установка вне стандартных папок). */
   pptxBackend: PresentationBackend
+  powerpointPath: string | null
   sofficePath: string | null
   timerTickEnabled: boolean
   timerGongEnabled: boolean
@@ -164,6 +165,7 @@ const STORE_DEFAULTS: PersistedShape = {
   audioOutputId: null,
   previewAudioOutputId: null,
   pptxBackend: process.platform === 'darwin' || process.platform === 'win32' ? 'powerpoint-static' : 'libreoffice',
+  powerpointPath: null,
   sofficePath: null,
   timerTickEnabled: false,
   timerGongEnabled: false,
@@ -528,6 +530,9 @@ export function getPptxBackend(): PresentationBackend {
 export function setPptxBackend(backend: PresentationBackend): void {
   store().set('pptxBackend', backend)
 }
+
+export function getPowerpointPath(): string | null { return store().get('powerpointPath') }
+export function setPowerpointPath(path: string | null): void { store().set('powerpointPath', path) }
 
 export function getSofficePath(): string | null {
   return store().get('sofficePath')

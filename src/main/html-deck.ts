@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { BrowserWindow, session } from 'electron'
 import { fitOffscreenSize } from './offscreen-size.js'
-import type { HtmlCanvasSize, HtmlDeckFrame, HtmlDeckInput } from '../shared/html-deck.js'
+import type { HtmlCanvasSize, HtmlDeckFrame, HtmlDeckInput, HtmlDeckSlot } from '../shared/html-deck.js'
 
 export const HTML_DECK_SCHEME = 'cuedeck-html'
 
@@ -53,8 +53,9 @@ export class HtmlDeck {
   private window: BrowserWindow | null = null
   private closed = false
   private readonly url: string
+  private readonly heldKeys = new Map<string, { keyCode: string; modifiers: Electron.KeyboardInputEvent['modifiers'] }>()
 
-  constructor(readonly id: string, private size: HtmlCanvasSize) {
+  constructor(readonly id: string, private size: HtmlCanvasSize, private slot: HtmlDeckSlot) {
     this.url = `${HTML_DECK_SCHEME}://${id}/index.html`
   }
 
@@ -123,15 +124,33 @@ export class HtmlDeck {
     if ((input.type !== 'keyDown' && input.type !== 'keyUp') || typeof input.key !== 'string') return
     const keyCode = input.key === ' ' ? 'Space' : input.key
     if (!/^(?:[a-z0-9]|Space|Enter|Arrow(?:Left|Right|Up|Down)|Page(?:Up|Down)|Home|End|Backspace|Escape|[.,])$/i.test(keyCode)) return
+    const electronKey = keyCode.replace(/^Arrow/, '')
+    const key = electronKey.toLowerCase()
     const modifiers: Electron.KeyboardInputEvent['modifiers'] = input.shift ? ['shift'] : []
-    contents.sendInputEvent({ type: input.type, keyCode: keyCode.replace(/^Arrow/, ''), modifiers })
+    contents.sendInputEvent({ type: input.type, keyCode: electronKey, modifiers })
+    if (input.type === 'keyDown') this.heldKeys.set(key, { keyCode: electronKey, modifiers })
+    else this.heldKeys.delete(key)
     if (input.type === 'keyDown' && input.key.length === 1) {
       contents.sendInputEvent({ type: 'char', keyCode: input.key, modifiers })
     }
   }
 
+  setSlot(slot: HtmlDeckSlot): void {
+    if (slot === this.slot) return
+    this.slot = slot
+    // TAKE preserves the deck, but the old slot can no longer deliver its keyUp.
+    const window = this.window
+    if (window && !window.isDestroyed()) {
+      for (const key of this.heldKeys.values()) {
+        window.webContents.sendInputEvent({ type: 'keyUp', ...key })
+      }
+    }
+    this.heldKeys.clear()
+  }
+
   close(): void {
     this.closed = true
+    this.heldKeys.clear()
     documents.delete(this.url)
     if (this.window && !this.window.isDestroyed()) this.window.destroy()
     this.window = null

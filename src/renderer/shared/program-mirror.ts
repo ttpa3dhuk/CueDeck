@@ -1,5 +1,5 @@
 import { isAudioFile } from '../../shared/audio-file'
-import { programVideoSource, programVideoOwner } from '../../shared/program-source'
+import { programVideoSource, programVideoOwner, videoReportId } from '../../shared/program-source'
 import type { AppState, Role, VideoState } from '../../preload/api'
 import { BitmapCredit } from '../../shared/bitmap-credit'
 import { canMirrorColor } from '../../shared/mirror-color'
@@ -122,11 +122,16 @@ class Mirror {
   }
   private onDuration = (): void => {
     if (this.source && role !== 'operator' && state!().layout !== 'solo' && active === this && programVideoSource(state!()) === this.key && Number.isFinite(this.video.duration) && this.video.duration > 0) {
-      void window.api.video.setDuration(this.video.duration)
+      const reportId = videoReportId(state!(), 'program', 'duration', this.video.currentSrc)
+      if (reportId) void window.api.video.setDuration(this.video.duration, reportId)
     }
   }
   private onEnded = (): void => {
-    if (this.source && role !== 'operator' && state!().layout !== 'solo' && active === this && programVideoSource(state!()) === this.key) void window.api.video.ended()
+    if (this.source && role !== 'operator' && state!().layout !== 'solo' && active === this &&
+        programVideoSource(state!()) === this.key && this.video.ended) {
+      const reportId = videoReportId(state!(), 'program', 'ended', this.video.currentSrc)
+      if (reportId) void window.api.video.ended(reportId)
+    }
   }
 
   constructor(readonly video: HTMLVideoElement, readonly key: string, readonly source: boolean) {

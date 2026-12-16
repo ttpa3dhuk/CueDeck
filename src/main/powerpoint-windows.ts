@@ -9,14 +9,14 @@ $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $paths=@()
-foreach($view in @([Microsoft.Win32.RegistryView]::Registry64,[Microsoft.Win32.RegistryView]::Registry32)) {
+foreach($hive in @([Microsoft.Win32.RegistryHive]::CurrentUser,[Microsoft.Win32.RegistryHive]::LocalMachine)){ foreach($view in @([Microsoft.Win32.RegistryView]::Registry64,[Microsoft.Win32.RegistryView]::Registry32)) {
   $base=$null;$key=$null
   try {
-    $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine,$view)
+    $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey($hive,$view)
     $key=$base.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\POWERPNT.EXE')
     if($key){$paths+=[string]$key.GetValue('')}
-  } finally {if($key){$key.Dispose()};if($base){$base.Dispose()}}
-}
+  } catch {} finally {if($key){$key.Dispose()};if($base){$base.Dispose()}}
+} }
 foreach($root in @($env:ProgramFiles,[Environment]::GetEnvironmentVariable('ProgramFiles(x86)'))) {
   if($root){$paths+=(Join-Path $root 'Microsoft Office\root\Office16\POWERPNT.EXE');$paths+=(Join-Path $root 'Microsoft Office\Office16\POWERPNT.EXE')}
 }
@@ -96,9 +96,13 @@ export function runPowerpointPowerShell(script: string, timeoutMs = 90_000): Pro
   })
 }
 
-export async function powerpointWindowsVersion(): Promise<string | null> {
+export async function powerpointWindowsVersion(path?: string | null): Promise<string | null> {
   try {
-    const result = JSON.parse(await runPowerpointPowerShell(WINDOWS_POWERPOINT_DETECT, 10_000)) as { version?: unknown } | null
+    const encoded = path ? Buffer.from(path).toString('base64') : null
+    const script = encoded ? WINDOWS_POWERPOINT_DETECT.replace(/\$paths=@\(\)[\s\S]+?(?=foreach\(\$path in \$paths\))/, () =>
+      `$paths=@([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}')))
+`) : WINDOWS_POWERPOINT_DETECT
+    const result = JSON.parse(await runPowerpointPowerShell(script, 10_000)) as { version?: unknown } | null
     return result && typeof result.version === 'string' ? result.version : null
   } catch { return null }
 }

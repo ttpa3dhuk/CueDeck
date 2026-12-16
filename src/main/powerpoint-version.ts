@@ -3,10 +3,10 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { powerpointWindowsVersion } from './powerpoint-windows.js'
 
-export async function powerpointVersion(): Promise<string | null> {
-  if (process.platform === 'win32') return powerpointWindowsVersion()
-  const appPath = '/Applications/Microsoft PowerPoint.app'
-  if (process.platform !== 'darwin' || !existsSync(appPath)) return null
+export async function powerpointVersion(path?: string | null): Promise<string | null> {
+  if (process.platform === 'win32') return powerpointWindowsVersion(path)
+  const appPath = path ?? '/Applications/Microsoft PowerPoint.app'
+  if (process.platform !== 'darwin' || !existsSync(join(appPath, 'Contents/MacOS/Microsoft PowerPoint'))) return null
   return new Promise((resolve) => {
     const child = spawn('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', join(appPath, 'Contents/Info.plist')])
     let stdout = ''

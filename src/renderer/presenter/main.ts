@@ -1,11 +1,14 @@
+import { setupTimerHints } from './timer-hints'
 import { DxvOverlayView } from '../shared/dxv-overlay-view'
+import { dxvEnabled } from '../../shared/dxv-enabled'
 import { DxvPlayback } from '../shared/dxv-playback'
-import { midiButtonKey, midiButtonMessage, readMidiButton, type MidiButton } from '../../shared/midi-hotkeys'
+import { midiButtonKey, midiButtonMessage, midiFaderMessage, readMidiButton, type MidiButton } from '../../shared/midi-hotkeys'
 import { HtmlDeckView } from '../shared/html-deck'
 import { DEFAULT_HTML_CANVAS, MAX_HTML_CANVAS_SIDE, MIN_HTML_CANVAS_SIDE, sanitizeHtmlCanvasSize } from '../../shared/html-deck'
 import { PLAYLIST_COLORS, type PlaylistColor } from '../../shared/playlist-colors'
 import { buildAudioPlayer } from './audio-player'
 import { isAudioFile } from '../../shared/audio-file'
+import { videoReportId } from '../../shared/program-source'
 import { slidePosition, pageForSlideLabel } from '../../shared/slide-numbering'
 import { SlideInteractive } from '../shared/slide-interactive'
 import { SlideLinkButtons } from '../shared/slide-link-buttons'
@@ -1040,9 +1043,19 @@ function unloadPreviewVideo(): void {
   previewVideo.classList.add('hidden')
 }
 
+function reportVideoDuration(deck: VideoDeck, seconds: number, actualSource?: string): void {
+  const reportId = videoReportId(getState(), deck, 'duration', actualSource)
+  if (reportId) void (deck === 'program' ? window.api.video : window.api.preview.video).setDuration(seconds, reportId)
+}
+
+function reportVideoEnded(deck: VideoDeck, actualSource?: string): void {
+  const reportId = videoReportId(getState(), deck, 'ended', actualSource)
+  if (reportId) void (deck === 'program' ? window.api.video : window.api.preview.video).ended(reportId)
+}
+
 const dxvPreview = previewCanvas ? new DxvPlayback(previewCanvas, 'preview', () => getState().preview.video, {
-  duration: sec => { void window.api.preview.video.setDuration(sec) },
-  ended: () => { void window.api.preview.video.ended() },
+  duration: sec => reportVideoDuration('preview', sec),
+  ended: () => reportVideoEnded('preview'),
   frame: () => previewVideoError?.classList.add('hidden'),
   error: () => previewVideoError?.classList.remove('hidden'),
 }) : null
@@ -1161,7 +1174,8 @@ function updatePreviewUI(state: AppState): void {
     previewSourceMuteBtn.setAttribute('aria-pressed', String(muted))
   }
   const overlayButton = $<HTMLButtonElement>('dxv-overlay-btn')
-  overlayButton.classList.toggle('hidden', !state.dxvOverlay && !(p.kind === 'video' && p.path?.toLowerCase().endsWith('.mov')))
+  overlayButton.classList.toggle('hidden', !dxvEnabled ||
+    (!state.dxvOverlay && !(p.kind === 'video' && p.path?.toLowerCase().endsWith('.mov'))))
   overlayButton.textContent = state.dxvOverlay ? t('Снять наложение') : t('Поверх эфира')
   overlayButton.setAttribute('aria-pressed', String(Boolean(state.dxvOverlay)))
   paintVideoTimecode('preview', state)
@@ -1232,7 +1246,7 @@ async function handlePreviewChange(state: AppState): Promise<void> {
     dxvPreview?.sync(p.video)
     applyPreviewMonitoring(previewVideo, state)
     const known = knownElementDuration(previewVideo, videoSrc(p.sha1 ?? '', 'preview'), p.video.durationSec)
-    if (known !== null) void window.api.preview.video.setDuration(known)
+    if (known !== null) reportVideoDuration('preview', known, previewVideo.currentSrc)
     syncVideoElement(previewVideo, p.video)
   } else if (p.currentSlide !== previewLastRenderedSlide) {
     await renderPreview()
@@ -1340,6 +1354,11 @@ function updateSpeakerMessage(state: AppState): void {
     btn.classList.toggle('empty', !label)
     const active = msg !== null && label !== '' && btn.dataset.msg === msg
     btn.classList.toggle('active', active)
+    btn.title = !label ? t('Создать сообщение для суфлёра')
+      : active ? t('Снять сообщение с суфлёра. Правый клик — изменить текст')
+      : t('Показать сообщение на суфлёре. Правый клик — изменить текст')
+    if (!label) btn.setAttribute('aria-label', btn.title)
+    else btn.removeAttribute('aria-label')
     if (active) presetActive = true
   })
   if (smClear) smClear.disabled = !msg
@@ -1362,6 +1381,7 @@ function applyTimerView(view: TimerView): void {
 }
 
 const playlistNodes = new Map<string, HTMLLIElement>()
+let pendingPlaylistPreview: { id: string } | null = null
 
 // live=false → load into off-air preview deck; live=true → straight to program.
 async function activateEntry(entry: PlaylistEntry, live: boolean): Promise<void> {
@@ -1380,18 +1400,29 @@ async function activateEntry(entry: PlaylistEntry, live: boolean): Promise<void>
     entry.kind === 'pptx'
       ? window.setTimeout(() => showBanner(t('Открываю презентацию…'), 60_000), 600)
       : null
-  const res = live
-    ? await window.api.playlist.activateLive(entry.id)
-    : await window.api.playlist.activate(entry.id)
-  if (convertTimer !== null) {
-    window.clearTimeout(convertTimer)
-    banner.classList.add('hidden')
+  const request = live ? null : { id: entry.id }
+  if (request) pendingPlaylistPreview = request
+  try {
+    const res = live
+      ? await window.api.playlist.activateLive(entry.id)
+      : await window.api.playlist.activate(entry.id)
+    if (request && pendingPlaylistPreview !== request) return
+    if (convertTimer !== null) banner.classList.add('hidden')
+    if (res.needsLibreOffice) showLoModal()
+    else if (!res.ok && res.error) showBanner(t('Ошибка: {error}', { error: res.error }), 8000)
+  } finally {
+    if (convertTimer !== null) window.clearTimeout(convertTimer)
+    if (request && pendingPlaylistPreview === request) pendingPlaylistPreview = null
   }
-  if (res.needsLibreOffice) showLoModal()
-  else if (!res.ok && res.error) showBanner(t('Ошибка: {error}', { error: res.error }), 8000)
 }
 
-let playlistNavigation: { id: string } | null = null
+function takePreview(mode?: 'fade'): void {
+  if (pendingPlaylistPreview || pendingPlaylistClickTimer !== null) {
+    showBanner(t('Материал ещё открывается в превью'), 2500)
+    return
+  }
+  void window.api.preview.take(mode)
+}
 
 async function stepPlaylistPreview(direction: -1 | 1): Promise<void> {
   const state = getState()
@@ -1399,12 +1430,10 @@ async function stepPlaylistPreview(direction: -1 | 1): Promise<void> {
   const missing = new Set(state.missingIds)
   const entries = state.playlist.filter(entry =>
     !missing.has(entry.id) && (!entry.folderId || !collapsed.has(entry.folderId)))
-  const anchor = playlistNavigation?.id ?? state.preview.playlistId ?? state.currentPlaylistId
+  const anchor = pendingPlaylistPreview?.id ?? state.preview.playlistId ?? state.currentPlaylistId
   const index = entries.findIndex(entry => entry.id === anchor)
   const target = entries[index < 0 ? (direction === 1 ? 0 : entries.length - 1) : index + direction]
   if (!target) return
-  const request = { id: target.id }
-  playlistNavigation = request
   cancelPlaylistActivation()
   selectedPlaylistIds.clear()
   playlistSelectionAnchor = target.id
@@ -1414,8 +1443,6 @@ async function stepPlaylistPreview(direction: -1 | 1): Promise<void> {
     await activateEntry(target, false)
   } catch (error) {
     folderError(error)
-  } finally {
-    if (playlistNavigation === request) playlistNavigation = null
   }
 }
 
@@ -1651,7 +1678,7 @@ function playlistContext(event: MouseEvent, entry: PlaylistEntry, node: HTMLLIEl
   if (midiBinding) action(t('Снять назначение MIDI'), () => {
     try { saveMidiHotkey(midiAction, null) } catch (error) { folderError(error) }
   })
-  if (entry.kind === 'video' && /\.mov$/i.test(entry.filePath)) {
+  if (dxvEnabled && entry.kind === 'video' && /\.mov$/i.test(entry.filePath)) {
     const overlayAction = `${midiOverlayPrefix}${entry.id}`
     const binding = midiHotkeys.get(overlayAction)
     action(binding
@@ -2151,7 +2178,6 @@ function createPlaylistFolder(id: string): HTMLLIElement {
     const folder = getState().playlistFolders.find((f) => f.id === id)
     if (folder) void window.api.playlist.setFolderCollapsed(id, !folder.collapsed).catch(folderError)
   }
-  toggle.title = t('Правая кнопка по названию — переименовать')
   toggle.addEventListener('contextmenu', (event) => { event.preventDefault(); event.stopPropagation(); editPlaylistFolder(id) })
   const remove = document.createElement('button')
   remove.textContent = '✕'; remove.title = t('Удалить папку')
@@ -2217,9 +2243,11 @@ function renderPlaylist(state: AppState): void {
     let header = playlistFolderNodes.get(id)
     if (!header) { header = createPlaylistFolder(id); playlistFolderNodes.set(id, header) }
     const members = entries.filter((entry) => entry.folderId === id)
-    const toggle = header.querySelector('.folder-toggle')!
+    const toggle = header.querySelector<HTMLButtonElement>('.folder-toggle')!
     const label = `${folder.collapsed ? '▸' : '▾'} 📁 ${folder.name} (${members.length})`
     if (toggle.textContent !== label) toggle.textContent = label
+    toggle.title = folder.collapsed ? t('Раскрыть папку. Правый клик — переименовать')
+      : t('Свернуть папку. Правый клик — переименовать')
     header.classList.toggle('on-air', members.some((e) => e.id === state.currentPlaylistId))
     header.classList.toggle('in-preview', members.some((e) => e.id === state.preview.playlistId))
     header.querySelector('.folder-toggle')!.setAttribute('aria-expanded', String(!folder.collapsed))
@@ -2663,6 +2691,10 @@ function applyState(state: AppState): void {
 
   timerToggle.textContent = state.timer.running ? '⏸' : '▶'
   blackoutToggle.style.background = state.blackout ? 'var(--danger)' : ''
+  blackoutToggle.title = state.blackout ? t('Вернуть текущий материал на экран зала')
+    : t('Показать заставку или чёрный экран в зале')
+  blackoutToggle.setAttribute('aria-label', blackoutToggle.title)
+  blackoutToggle.setAttribute('aria-pressed', String(state.blackout))
 
   const editingDuration =
     document.activeElement === durationInput || document.activeElement === durationSecInput
@@ -2689,9 +2721,12 @@ function applyState(state: AppState): void {
       const delta = state.timerAdjustments[i]
       btn.dataset.delta = String(delta)
       btn.textContent = `${delta > 0 ? '+' : '−'}${Math.abs(delta)}`
+      btn.title = delta < 0 ? t('Убавить минуты. Правый клик — своё значение')
+        : t('Добавить минуты. Правый клик — своё значение')
     })
     document.querySelectorAll<HTMLButtonElement>('button.preset').forEach((btn, i) => {
       const min = state.timerPresets[i]
+      btn.title = t('Задать время таймера. Правый клик — своё значение')
       if (typeof min === 'number' && btn.dataset.min !== String(min)) {
         btn.dataset.min = String(min)
         btn.textContent = String(min)
@@ -2864,8 +2899,8 @@ function retainPresenterVideo(video: HTMLVideoElement): HTMLVideoElement | null 
 }
 
 const dxvProgram = new DxvPlayback(currentCanvas, 'program', () => getState().video, {
-  duration: sec => { if (isOperator) void window.api.video.setDuration(sec) },
-  ended: () => { if (isOperator) void window.api.video.ended() },
+  duration: sec => { if (isOperator) reportVideoDuration('program', sec) },
+  ended: () => { if (isOperator) reportVideoEnded('program') },
   frame: () => videoError.classList.add('hidden'),
   error: () => { if (isOperator) videoError.classList.remove('hidden') },
 })
@@ -2896,10 +2931,10 @@ function bindPresenterVideo(video: HTMLVideoElement): void {
   const current = (): boolean => programClockOwner() &&
     ((video === currentVideo && getState().fileKind === 'video') || (video === mediaOverlay && overlayIsCurrent()))
   video.addEventListener('loadedmetadata', () => {
-    if (current() && Number.isFinite(video.duration) && video.duration > 0) void window.api.video.setDuration(video.duration)
+    if (current() && Number.isFinite(video.duration) && video.duration > 0) reportVideoDuration('program', video.duration, video.currentSrc)
   })
   video.addEventListener('ended', () => {
-    if (current() && video.ended) void window.api.video.ended()
+    if (current() && video.ended) reportVideoEnded('program', video.currentSrc)
   })
 }
 
@@ -2970,7 +3005,7 @@ async function handleStateChange(state: AppState, patch: Partial<AppState> | nul
     const known = role === 'operator'
       ? knownElementDuration(currentVideo, videoSrc(state.pdfSha1 ?? '', 'program'), state.video.durationSec)
       : null
-    if (known !== null) void window.api.video.setDuration(known)
+    if (known !== null) reportVideoDuration('program', known, currentVideo.currentSrc)
     syncVideoElement(currentVideo, state.video)
   } else if (state.currentSlide !== prevSlide || patch === null) {
     prevSlide = state.currentSlide
@@ -3252,7 +3287,7 @@ const HOTKEY_ACTIONS: HotkeyAction[] = [
   { id: 'programNext', label: t('Эфир: следующий слайд'), def: 'ArrowRight' },
   { id: 'programPrev', label: t('Эфир: предыдущий слайд'), def: 'ArrowLeft' },
   { id: 'playlistPrev', label: t('Плейлист: предыдущий материал в превью'), def: '' },
-  { id: 'dxvOverlay', label: t('Поверх эфира: включить или снять'), def: '' },
+  ...(dxvEnabled ? [{ id: 'dxvOverlay', label: t('Поверх эфира: включить или снять'), def: '' }] : []),
   { id: 'playlistNext', label: t('Плейлист: следующий материал в превью'), def: '' },
   { id: 'previewNext', label: t('Превью: следующий слайд'), def: 'BracketRight' },
   { id: 'previewPrev', label: t('Превью: предыдущий слайд'), def: 'BracketLeft' },
@@ -3342,8 +3377,7 @@ function dispatchHotkey(action: string): void {
   switch (action) {
     case 'take':
     case 'takeAlt':
-      if (playlistNavigation) showBanner(t('Материал ещё открывается в превью'), 2500)
-      else void window.api.preview.take()
+      takePreview()
       break
     case 'dxvOverlay': void toggleDxvOverlay(); break
     case 'playlistPrev': void stepPlaylistPreview(-1); break
@@ -3387,6 +3421,7 @@ function isMidiPlaylistAction(action: string): boolean {
 }
 
 async function toggleDxvOverlay(entryId?: string): Promise<void> {
+  if (!dxvEnabled) return
   try {
     if (!await window.api.preview.toggleDxvOverlay(entryId)) {
       showBanner(t('Для наложения нужен DXV-ролик'))
@@ -3395,6 +3430,7 @@ async function toggleDxvOverlay(entryId?: string): Promise<void> {
     folderError(error)
   }
 }
+const volumeAction = { id: 'audioPlayerVolume', label: t('Громкость аудиоплеера') }
 const midiHotkeysStorageKey = 'cuedeck.midiHotkeys'
 const midiHotkeys = new Map<string, MidiButton>()
 
@@ -3404,7 +3440,7 @@ function loadMidiHotkeys(): void {
     const saved: unknown = JSON.parse(localStorage.getItem(midiHotkeysStorageKey) ?? '{}')
     if (!saved || typeof saved !== 'object') return
     const used = new Set<string>()
-    const ids = [...HOTKEY_ACTIONS.map(action => action.id), ...Object.keys(saved).filter(isMidiPlaylistAction)]
+    const ids = [volumeAction.id, ...HOTKEY_ACTIONS.map(action => action.id), ...Object.keys(saved).filter(isMidiPlaylistAction)]
     for (const id of ids) {
       const button = readMidiButton((saved as Record<string, unknown>)[id])
       if (!button) continue
@@ -3460,7 +3496,8 @@ async function startMidiCapture(action: string): Promise<void> {
 function renderHotkeysSection(): void {
   const list = $('hotkeys-list')
   list.innerHTML = ''
-  for (const a of HOTKEY_ACTIONS) {
+  for (const a of [...HOTKEY_ACTIONS, volumeAction]) {
+    const fader = a.id === volumeAction.id
     const row = document.createElement('div')
     row.className = 'hk-row'
     const lbl = document.createElement('span')
@@ -3497,8 +3534,9 @@ function renderHotkeysSection(): void {
     midi.dataset.midiAction = a.id
     midi.classList.toggle('capturing', capturingMidi === a.id)
     midi.classList.toggle('off', !assigned && capturingMidi !== a.id)
-    midi.textContent = capturingMidi === a.id ? t('Нажми кнопку MIDI…') : assigned ? midiHotkeyLabel(assigned) : 'MIDI'
-    midi.title = assigned ? `${assigned.port} · ${midiHotkeyLabel(assigned)}` : t('Назначить кнопку MIDI')
+    const prompt = fader ? t('Подвигайте фейдер MIDI…') : t('Нажми кнопку MIDI…')
+    midi.textContent = capturingMidi === a.id ? prompt : assigned ? midiHotkeyLabel(assigned) : 'MIDI'
+    midi.title = assigned ? `${assigned.port} · ${midiHotkeyLabel(assigned)}` : fader ? t('Назначить фейдер MIDI (CC)') : t('Назначить кнопку MIDI')
     midi.setAttribute('aria-label', `${a.label}: ${midi.title}`)
     midi.addEventListener('click', () => void startMidiCapture(a.id))
     const midiOff = document.createElement('button')
@@ -3511,7 +3549,9 @@ function renderHotkeysSection(): void {
       try { saveMidiHotkey(a.id, null) } catch (error) { folderError(error) }
       renderHotkeysSection()
     })
-    row.append(lbl, key, off, midi, midiOff)
+    row.append(lbl)
+    if (!fader) row.append(key, off)
+    row.append(midi, midiOff)
     list.appendChild(row)
   }
 }
@@ -3978,7 +4018,6 @@ function setupOperatorControls(): void {
       const delta = Number(btn.dataset.delta ?? 0)
       window.api.timer.adjust(delta * 60_000)
     })
-    btn.title = t('Минуты. Правый клик по кнопке — своё значение')
     btn.addEventListener('contextmenu', (event) => {
       event.preventDefault()
       const input = document.createElement('input')
@@ -4279,8 +4318,8 @@ function setupOperatorControls(): void {
   })
 
   // ── Preview deck controls ────────────────────────────────────────────────
-  takeBtn!.addEventListener('click', () => window.api.preview.take())
-  fadeBtn!.addEventListener('click', () => window.api.preview.take('fade'))
+  takeBtn!.addEventListener('click', () => takePreview())
+  fadeBtn!.addEventListener('click', () => takePreview('fade'))
   const fadeControls = fadeBtn!.parentElement!
   fadeControls.addEventListener('click', (event) => {
     if ((event.target as HTMLElement).closest('#fade-btn') || !takeFadeInput!.readOnly) return
@@ -4336,10 +4375,12 @@ function setupOperatorControls(): void {
   // The operator's preview <video> is the authority for preview duration + end.
   previewVideo!.addEventListener('loadedmetadata', () => {
     if (Number.isFinite(previewVideo!.duration) && previewVideo!.duration > 0) {
-      window.api.preview.video.setDuration(previewVideo!.duration)
+      reportVideoDuration('preview', previewVideo!.duration, previewVideo!.currentSrc)
     }
   })
-  previewVideo!.addEventListener('ended', () => window.api.preview.video.ended())
+  previewVideo!.addEventListener('ended', () => {
+    if (previewVideo!.ended) reportVideoEnded('preview', previewVideo!.currentSrc)
+  })
   rejectAudioOnlyVideo(previewVideo!, () => {
     void window.api.preview.video.pause()
   }, () => isAudioFile(getState().preview.path))
@@ -6010,6 +6051,15 @@ async function renderLoSection(): Promise<void> {
     pathsEl.textContent = t('Искали здесь: {paths} — а также по PATH. Установить: libreoffice.org.', { paths: paths.join(' · ') })
     pathsEl.classList.remove('hidden')
   }
+  const showPowerpoint = backend === 'powerpoint-static'
+  $('powerpoint-location').classList.toggle('hidden', !showPowerpoint)
+  if (showPowerpoint) {
+    const { path: selected, version } = await window.api.pptx.powerpointStatus()
+    $('powerpoint-reset').classList.toggle('hidden', !selected)
+    $('powerpoint-location-status').textContent = version
+      ? selected ? t('✅ Найден: {path}', { path: selected }) : t('PowerPoint найден автоматически.')
+      : selected ? t('PowerPoint по этому пути не найден: {path}', { path: selected }) : t('PowerPoint не найден. Укажите, где он установлен.')
+  }
   await renderPptxCacheStatus()
   await renderFontsSettings()
 }
@@ -6078,6 +6128,19 @@ function openSettings(section: SettingsSection = 'screens'): void {
       })
     })
     $('ui-lang-restart').addEventListener('click', () => void window.api.ui.relaunch())
+    $('powerpoint-pick').addEventListener('click', async () => {
+      try {
+        const result = await window.api.pptx.pickPowerpoint()
+        if (result === 'invalid') showBanner(t('Выберите Microsoft PowerPoint.app или POWERPNT.EXE.'), 7000)
+        if (result === 'ok') await renderLoSection()
+      } catch (error) { folderError(error) }
+    })
+    $('powerpoint-reset').addEventListener('click', async () => {
+      try {
+        await window.api.pptx.resetPowerpoint()
+        await renderLoSection()
+      } catch (error) { folderError(error) }
+    })
     $('lo-settings-install').addEventListener('click', showLoModal)
     $('pptx-backend').addEventListener('change', async () => {
       try {
@@ -6538,6 +6601,24 @@ function connectMidiInputs(access: MIDIAccess): void {
       }
       const port = input.name
       if (!port || !event.data) return
+      const cc = midiFaderMessage(port, event.data)
+      if (capturingMidi === volumeAction.id) {
+        if (!cc || !midiEnabled.includes(port)) return
+        cancelHotkeyCapture()
+        try { saveMidiHotkey(volumeAction.id, cc.button) } catch (error) { folderError(error) }
+        renderHotkeysSection()
+        return
+      }
+      const volumeBinding = midiHotkeys.get(volumeAction.id)
+      if (!capturingMidi && cc && volumeBinding && midiButtonKey(cc.button) === midiButtonKey(volumeBinding)) {
+        if (!midiEnabled.includes(port)) return
+        const volume = document.querySelector<HTMLInputElement>('.audio-player-volume')
+        if (volume) {
+          volume.valueAsNumber = cc.position * 100
+          volume.dispatchEvent(new Event('input'))
+        }
+        return
+      }
       const message = midiButtonMessage(port, event.data)
       if (!message) return
       const key = midiButtonKey(message.button)
@@ -7259,10 +7340,11 @@ function buildOperatorBottomBar(): void {
   const transport = document.createElement('div')
   transport.className = 'bt-transport'
   transport.append(timerToggle, timerReset)
+  const audienceToggle = $('audience-timer-toggle')
   for (const id of ['timer-tick-toggle', 'timer-gong-toggle', 'timer-loop-toggle']) {
     const label = $(id).closest('label')!
     label.classList.add('timer-icon-toggle')
-    document.querySelector('.hall-transport')!.append(label)
+    audienceToggle.before(label)
   }
   head.append(channel, timerDisplay, transport)
   const duration = $('duration-input').closest('.group')!
@@ -7294,9 +7376,9 @@ function buildOperatorBottomBar(): void {
   const speakerPanel = document.createElement('div')
   speakerPanel.className = 'speaker-timer-panel'
   speakerPanel.append(head, timerControlsRow)
-  timerBox.append(speakerPanel, $('audience-timer-panel'))
-
-
+  const audiencePanel = $('audience-timer-panel')
+  timerBox.append(speakerPanel, audiencePanel)
+  setupTimerHints(audiencePanel)
 
   const takeControls = $('take-controls')
   // Order: timer (left), notes, speaker message, TAKE (far right).

@@ -7,6 +7,7 @@ import { BrowserWindow } from 'electron'
 import { DEFAULT_NDI_SETTINGS, NDI_OUTPUT_OFF, DEFAULT_OMT_SETTINGS, OMT_OUTPUT_OFF, DEFAULT_REMOTE_SETTINGS, DEFAULT_STREAM_SETTINGS, DEFAULT_SPEAKER_MSG_PRESETS, DEFAULT_TIMER_PRESETS, DEFAULT_SYPHON_PROMPTER_SETTINGS, defaultSyphonStatus } from '../shared/types.js'
 import type { AppState, DeckState, Role, TimerState, VideoState } from '../shared/types.js'
 import { createAudienceTimer } from '../shared/audience-timer.js'
+import { programVideoSource } from '../shared/program-source.js'
 
 // Canonical definitions live in src/shared/types.ts (shared with preload/renderer).
 // Re-exported here so main-process modules keep importing them from './state.js'.
@@ -201,6 +202,7 @@ type Listener = (state: AppState, patch: Partial<AppState>) => void
 
 export class StateStore {
   private state: AppState = initialState()
+  private videoSourceRevision = 0
   private listeners = new Set<Listener>()
   private windows = new Map<WindowKey, BrowserWindow>()
 
@@ -259,6 +261,17 @@ export class StateStore {
     // Once material has appeared, clearing it or recreating a window must never
     // resurrect the startup logo. Apply this gate in the same broadcast as content.
     const merged = { ...this.state, ...partial }
+    if ((Object.hasOwn(partial, 'pdfPath') || slideChanged || partial.fileKind !== undefined) &&
+        programVideoSource(merged)) {
+      partial = { ...partial, video: { ...merged.video, sourceRevision: ++this.videoSourceRevision } }
+    }
+    if (partial.preview?.kind === 'video') {
+      const { preview } = partial
+      if (preview.path !== this.state.preview.path || preview.sha1 !== this.state.preview.sha1 ||
+          preview.video.sourceRevision === undefined) {
+        partial = { ...partial, preview: { ...preview, video: { ...preview.video, sourceRevision: ++this.videoSourceRevision } } }
+      }
+    }
     if (merged.testScreen.automatic && hasTestScreenContent(merged)) {
       partial = { ...partial, testScreen: { ...merged.testScreen, automatic: false } }
     }

@@ -32,3 +32,9 @@ export function readMidiButton(value: unknown): MidiButton | null {
       typeof number !== 'number' || !Number.isInteger(number) || number < 0 || number > 127) return null
   return { port, kind, channel, number }
 }
+
+export function midiFaderMessage(port: string, data: Uint8Array): { button: MidiButton; position: number } | null {
+  const [status, number, value] = data
+  if (!port || data.length !== 3 || (status & 0xf0) !== 0xb0 || number > 127 || value > 127) return null
+  return { button: { port, kind: 'cc', channel: status & 15, number }, position: value / 127 }
+}

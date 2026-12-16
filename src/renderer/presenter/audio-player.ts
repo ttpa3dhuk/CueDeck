@@ -1,3 +1,4 @@
+import { audioPlayerGain } from '../../shared/audio-player-gain'
 import { t } from '../../shared/i18n'
 import { audioPlayerFiles, audioPlayerMediaUrl, AUDIO_FILE_EXTENSIONS, isAudioFile, type AudioPlayerFiles } from '../../shared/audio-file'
 import { getState, subscribe } from '../shared/bus'
@@ -61,6 +62,7 @@ export function buildAudioPlayer(showError: (message: string) => void): HTMLElem
   const transport = document.createElement('div')
   transport.className = 'audio-player-transport'
   const playhead = document.createElement('input')
+  playhead.title = t('Перемотка трека')
   playhead.type = 'range'
   playhead.className = 'audio-player-playhead'
   playhead.min = '0'
@@ -96,11 +98,17 @@ export function buildAudioPlayer(showError: (message: string) => void): HTMLElem
   volume.className = 'audio-player-volume'
   volume.min = '0'
   volume.max = '100'
-  volume.step = '1'
+  volume.step = 'any'
   volume.value = '100'
   volume.setAttribute('aria-label', t('Громкость аудиоплеера'))
-  volume.setAttribute('aria-valuetext', '100%')
-  volume.title = volume.getAttribute('aria-label') ?? ''
+  function updateVolumeLabel(): void {
+    const gain = audioPlayerGain(volume.valueAsNumber / 100)
+    const value = gain ? (20 * Math.log10(gain)).toFixed(1) : '−∞'
+    const level = `${value} dB`
+    volume.setAttribute('aria-valuetext', level)
+    volume.title = `${t('Громкость аудиоплеера')} · ${level}`
+  }
+  updateVolumeLabel()
   const levelControls = document.createElement('div')
   levelControls.className = 'audio-player-level-controls'
   levelControls.append(level, volume)
@@ -199,7 +207,7 @@ export function buildAudioPlayer(showError: (message: string) => void): HTMLElem
 
   function setQueueGain(gain: number): void {
     queueGain = gain
-    audio.volume = volume.valueAsNumber / 100 * gain
+    audio.volume = audioPlayerGain(volume.valueAsNumber / 100) * gain
   }
 
   function cancelQueueFade(): void {
@@ -608,6 +616,8 @@ export function buildAudioPlayer(showError: (message: string) => void): HTMLElem
   const mute = button('🔊', t('Приглушить аудиоплеер'), () => {
     playerMuted = !playerMuted
     mute.textContent = playerMuted ? '🔇' : '🔊'
+    mute.title = playerMuted ? t('Включить звук аудиоплеера') : t('Приглушить аудиоплеер')
+    mute.setAttribute('aria-label', mute.title)
     mute.setAttribute('aria-pressed', String(playerMuted))
     updateOutput(getState())
     publishMix()
@@ -617,8 +627,8 @@ export function buildAudioPlayer(showError: (message: string) => void): HTMLElem
   levelControls.append(mute)
   volume.addEventListener('input', () => {
     setQueueGain(queueGain)
-    for (const player of padAudio) player.volume = volume.valueAsNumber / 100
-    volume.setAttribute('aria-valuetext', `${volume.value}%`)
+    for (const player of padAudio) player.volume = audioPlayerGain(volume.valueAsNumber / 100)
+    updateVolumeLabel()
   })
   const meters = players.map(() => new LiveMeter())
   let meterTimer: number | undefined

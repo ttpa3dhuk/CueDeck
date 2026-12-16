@@ -130,6 +130,7 @@ export type PreparationWorkerRequest =
       requestId: string
       filePath: string
       stageDir: string
+      powerpointPath?: string | null
       sofficePath: string | null
       backend: PresentationBackend
       backendVersion: string

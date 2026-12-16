@@ -281,6 +281,7 @@ export interface PrepareArtifactsOptions {
   sha1: string
   stageDir: string
   identityBefore: SourceIdentity
+  powerpointPath?: string | null
   sofficePath: string | null
   timeoutMs: number
   signal?: AbortSignal
@@ -350,7 +351,7 @@ export async function prepareStagedArtifacts(options: PrepareArtifactsOptions): 
     const exchangeDir = join(dirname(dirname(stageDir)), 'powerpoint-exchange')
     let pdfPath: string
     try {
-      pdfPath = await (options.exportStatic ?? exportPowerpointStatic)(prepared.convertSource, artifactsDir, sha1, signal, exchangeDir)
+      pdfPath = await (options.exportStatic ?? exportPowerpointStatic)(prepared.convertSource, artifactsDir, sha1, signal, exchangeDir, options.powerpointPath)
     } finally {
       if (prepared.temporary) await rm(prepared.convertSource, { force: true }).catch(() => undefined)
     }
@@ -358,7 +359,7 @@ export async function prepareStagedArtifacts(options: PrepareArtifactsOptions): 
       const mediaDir=join(artifactsDir,`${sha1}.media`)
       await mkdir(mediaDir,{recursive:true})
       try {
-        await (options.exportStatic ?? exportPowerpointStatic)(asset.sourcePath,mediaDir,asset.file.replace(/\.pdf$/,''),signal,exchangeDir)
+        await (options.exportStatic ?? exportPowerpointStatic)(asset.sourcePath,mediaDir,asset.file.replace(/\.pdf$/,''),signal,exchangeDir,options.powerpointPath)
       } finally { await rm(asset.sourcePath,{force:true}).catch(()=>undefined) }
     }
     const pages = countPdfPages(await readFile(pdfPath))

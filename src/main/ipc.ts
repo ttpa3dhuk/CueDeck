@@ -1,4 +1,7 @@
-import { probeDxv } from './dxv-decoder.js'
+import { getPowerpointPath, setPowerpointPath } from './display-mapping.js'
+import { powerpointVersion } from './powerpoint-version.js'
+import { probeDxv, resolveDxvTools } from './dxv-decoder.js'
+import { dxvEnabled } from '../shared/dxv-enabled.js'
 import { HtmlDeck } from './html-deck.js'
 import { DEFAULT_HTML_CANVAS, sanitizeHtmlCanvasSize, type HtmlCanvasSize, type HtmlDeckInput, type HtmlDeckSlot } from '../shared/html-deck.js'
 import { isPlaylistColor } from '../shared/playlist-colors.js'
@@ -57,6 +60,7 @@ import { VideoInOutController } from './video-inout.js'
 import { VideoBoundaryScheduler } from './video-boundary.js'
 import { autoVideoIdentity, autoVideoStillTargets, autoVideoTarget } from '../shared/video-auto-advance.js'
 import { registerVideoInOutIpc } from './video-inout-ipc.js'
+import { videoReportId } from '../shared/program-source.js'
 import { app, dialog, globalShortcut, ipcMain, net, screen, session, shell } from 'electron'
 import { homedir } from 'node:os'
 import { access, copyFile, mkdir, readFile, rm, stat } from 'node:fs/promises'
@@ -378,6 +382,7 @@ async function inspectFile(filePath: string, opts: { playlistId?: string | null;
  */
 let listTimer: NodeJS.Timeout | null = null
 let activeListId: string | null = null
+let listStepGeneration = 0
 /** Порядок обхода: для 'shuffle' это перетасованные индексы, иначе 0..n-1. */
 let listOrder: number[] = []
 
@@ -407,6 +412,7 @@ function clearListTimer(): void {
 
 /** Снять список с эфира: оператор выдал что-то другое, очистил проект и т.п. */
 export function stopListPlayback(): void {
+  listStepGeneration++
   clearListTimer()
   if (activeListId === null) return
   activeListId = null
@@ -424,6 +430,7 @@ function listEntryById(id: string | null): PlaylistEntry | undefined {
 
 /** Показать элемент списка с индексом index; при выходе за край — цикл или стоп. */
 async function playListItem(entryId: string, pos: number, transition?: TakeTransition): Promise<void> {
+  const generation = ++listStepGeneration
   const entry = listEntryById(entryId)
   const items = entry?.items ?? []
   if (!entry || items.length === 0) {
@@ -453,23 +460,25 @@ async function playListItem(entryId: string, pos: number, transition?: TakeTrans
   const item = items[index]
   store.patch({ listIndex: index, listPos: pos })
   const res = await openFile(item.path, { playlistId: entryId, fromList: true, transition })
+  if (generation !== listStepGeneration || res.cancelled) return
   if (!res.ok) {
     // Битый или пропавший файл не должен вешать всю пачку — идём дальше.
-    if (items.length > 1) scheduleListAdvance(entry, 0.5)
+    if (items.length > 1) scheduleListAdvance(entry, 0.5, generation)
     return
   }
   if (item.kind === 'video') {
     // Ролик в списке стартует сам: пауза посреди перерыва никому не нужна.
     store.patchVideo({ playing: true, anchorSec: 0, anchorAt: Date.now() })
   } else {
-    scheduleListAdvance(entry, entry.photoSec || DEFAULT_PHOTO_SEC)
+    scheduleListAdvance(entry, entry.photoSec || DEFAULT_PHOTO_SEC, generation)
   }
 }
 
-function scheduleListAdvance(entry: PlaylistEntry, sec: number): void {
+function scheduleListAdvance(entry: PlaylistEntry, sec: number, generation: number): void {
   clearListTimer()
   const id = entry.id
   listTimer = setTimeout(() => {
+    if (generation !== listStepGeneration) return
     void playListItem(id, store.get().listPos + 1)
   }, Math.max(0.2, sec) * 1000)
 }
@@ -1001,13 +1010,14 @@ function registerHtmlDecks(): void {
       if (existing) {
         try {
           existing.resize(htmlCanvasSize)
+          existing.setSlot(slot)
         } catch (error) {
-          log.warn('HTML deck resize:', error)
+          log.warn('HTML deck update:', error)
           existing.close()
         }
         continue
       }
-      const deck = new HtmlDeck(key, htmlCanvasSize)
+      const deck = new HtmlDeck(key, htmlCanvasSize, slot)
       decks.set(key, deck)
       void deck.open(path).catch(error => {
         if (decks.get(key) === deck) log.warn('HTML deck:', error)
@@ -1416,6 +1426,7 @@ export function registerIpcHandlers(): void {
   let dxvOverlayTimer: ReturnType<typeof setTimeout> | undefined
   let dxvOverlayRequest = 0
   ipcMain.handle('preview:toggle-dxv-overlay', async (_event, entryId?: string) => {
+    if (!dxvEnabled) return false
     const request = ++dxvOverlayRequest
     const state = store.get()
     const entry = entryId === undefined ? undefined : state.playlist.find(item => item.id === entryId)
@@ -1427,7 +1438,9 @@ export function registerIpcHandlers(): void {
       return true
     }
     if (!path || (!entry && state.preview.kind !== 'video')) return false
-    const video = await probeDxv('/opt/homebrew/bin/ffprobe', path).catch(() => null)
+    const tools = resolveDxvTools()
+    if (!tools) return false
+    const video = await probeDxv(tools.ffprobe, path).catch(() => null)
     if (!video || request !== dxvOverlayRequest) return false
     const current = store.get()
     if (entry ? !current.playlist.some(item => item.id === entryId && item.filePath === path)
@@ -1637,7 +1650,8 @@ export function registerIpcHandlers(): void {
     store.patchPreviewVideo(seekVideoTo(v, store.previewVideoPositionSec() + delta))
   })
 
-  ipcMain.handle('preview:video:set-duration', (_e, sec: number) => {
+  ipcMain.handle('preview:video:set-duration', (_e, sec: number, reportId: string) => {
+    if (!reportId || reportId !== videoReportId(store.get(), 'preview', 'duration')) return
     if (!Number.isFinite(sec) || sec <= 0) return
     const v = store.get().preview.video
     if (v.durationSec === sec) return
@@ -1652,8 +1666,9 @@ export function registerIpcHandlers(): void {
     store.patchPreviewVideo(patch)
   })
 
-  ipcMain.handle('preview:video:ended', () => {
+  ipcMain.handle('preview:video:ended', (_e, reportId: string) => {
     const state = store.get()
+    if (!reportId || reportId !== videoReportId(state, 'preview', 'ended')) return
     const v = state.preview.video
     const bounds = normalizeVideoRange(v.range, v.durationSec)
     if (bounds && (!v.playing || store.previewVideoPositionSec() < bounds.outSec - 1e-6)) return
@@ -1905,7 +1920,8 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle('video:seek-by', (_e, deltaSec: number) => programSeekBy(deltaSec))
 
-  ipcMain.handle('video:set-duration', (_e, sec: number) => {
+  ipcMain.handle('video:set-duration', (_e, sec: number, reportId: string) => {
+    if (!reportId || reportId !== videoReportId(store.get(), 'program', 'duration')) return
     if (!Number.isFinite(sec) || sec <= 0) return
     const v = store.get().video
     if (v.durationSec === sec) return
@@ -1922,7 +1938,8 @@ export function registerIpcHandlers(): void {
 
   // Real EOF from the operator (the main Out deadline uses endVideo directly).
   // Loop wraps to In; otherwise freeze on Out, not on the file duration.
-  ipcMain.handle('video:ended', () => {
+  ipcMain.handle('video:ended', (_e, reportId: string) => {
+    if (!reportId || reportId !== videoReportId(store.get(), 'program', 'ended')) return
     if (autoVideoPending && autoVideoIdentity(store.get()) === autoVideoPending) return
     if (autoVideoTarget(store.get()) && autoVideoAdvance.run(store.get())) return
     if (isListPlaying()) {
@@ -2826,6 +2843,30 @@ export function registerIpcHandlers(): void {
    * если человек ставит всё на диск D. Выбранный файл проверяем запуском
    * `--version` — иначе неверный exe всплыл бы ошибкой уже на мероприятии.
    */
+  ipcMain.handle('pptx:powerpoint-status', async () => {
+    const path = getPowerpointPath()
+    return { path, version: await powerpointVersion(path) }
+  })
+  ipcMain.handle('pptx:powerpoint-reset', event => {
+    requireOperator(event)
+    setPowerpointPath(null)
+  })
+  ipcMain.handle('pptx:powerpoint-pick', async event => {
+    requireOperator(event)
+    const windows = process.platform === 'win32'
+    if (!windows && process.platform !== 'darwin') return 'invalid'
+    const result = await dialog.showOpenDialog(getOperatorWindow()!, {
+      properties: ['openFile'],
+      filters: [{ name: 'Microsoft PowerPoint', extensions: [windows ? 'exe' : 'app'] }],
+    })
+    if (result.canceled) return 'cancelled'
+    const path = result.filePaths[0]
+    if (!path || !(windows ? /(?:^|[\\/])powerpnt\.exe$/i.test(path) : /\.app$/i.test(path)) ||
+        !await powerpointVersion(path)) return 'invalid'
+    setPowerpointPath(path)
+    return 'ok'
+  })
+
   ipcMain.handle('soffice:pick', async (): Promise<{ ok: boolean; path?: string }> => {
     const op = getOperatorWindow()
     const win = process.platform === 'win32'
