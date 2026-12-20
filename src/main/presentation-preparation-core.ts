@@ -10,7 +10,7 @@ export { sourceIdentity } from './presentation-source-identity.js'
 import { dirname, extname, join } from 'node:path'
 import { countPdfPages } from './pdf-pages.js'
 import { preparePptxMedia, staticPptxNotes, type PptxMediaRoots } from './pptx-media.js'
-import { exportPowerpointStatic } from './powerpoint-static.js'
+import { exportPowerpointStatic, refreshMacPowerpointFonts } from './powerpoint-static.js'
 import { substitutedFonts } from './pptx-fonts.js'
 import { convertSourceToPdf, type ConvertToPdfOptions } from './presentation-preparation-convert.js'
 import {
@@ -190,6 +190,9 @@ export async function validateArtifacts(artifactsDir: string, sha1: string): Pro
           Number.isFinite(point.value) && (index === 0 || point.timeMs >= frames[index - 1].timeMs))
       const validEffect = (effect: import('../shared/types.js').SlideForegroundStep & { shape: string }): boolean =>
         shapeIds.has(effect.shape) &&
+        (effect.fill === undefined || Boolean(effect.fill && [effect.fill.from, effect.fill.original, effect.fill.to]
+          .every(color => typeof color === 'string' && /^[0-9a-f]{6}$/i.test(color)))) &&
+        (effect.dissolve === undefined || typeof effect.dissolve === 'boolean') &&
         [effect.startMs, effect.durationMs, effect.from?.x, effect.from?.y, effect.from?.opacity,
           effect.to?.x, effect.to?.y, effect.to?.opacity].every(Number.isFinite) &&
         effect.startMs >= 0 && effect.durationMs > 0 && effect.durationMs <= 60_000 &&
@@ -197,7 +200,7 @@ export async function validateArtifacts(artifactsDir: string, sha1: string): Pro
         (effect.rotations === undefined || Array.isArray(effect.rotations) && effect.rotations.length >= 2 &&
           effect.rotations.length <= 32 && effect.rotations.every(point => Number.isFinite(point.timeMs) && Number.isFinite(point.degrees)))
       if (file !== 'video-foreground.pdf' || !Number.isInteger(firstPage) || firstPage < 1 ||
-          !Array.isArray(layers) || !layers.length || layers.length > 25 ||
+          !Array.isArray(layers) || !layers.length || layers.length > 97 ||
           !layers.every(layer => Number.isInteger(layer.page) && layer.page > firstPage && rectOk(layer.rect) &&
             (layer.shape === undefined || /^\d+$/.test(layer.shape)) &&
             (layer.pivot === undefined || [layer.pivot.x, layer.pivot.y].every(Number.isFinite))) ||
@@ -282,6 +285,7 @@ export interface PrepareArtifactsOptions {
   stageDir: string
   identityBefore: SourceIdentity
   powerpointPath?: string | null
+  refreshPowerpointFonts?: boolean
   sofficePath: string | null
   timeoutMs: number
   signal?: AbortSignal
@@ -351,6 +355,9 @@ export async function prepareStagedArtifacts(options: PrepareArtifactsOptions): 
     const exchangeDir = join(dirname(dirname(stageDir)), 'powerpoint-exchange')
     let pdfPath: string
     try {
+      if (options.refreshPowerpointFonts && !signal?.aborted) {
+        await refreshMacPowerpointFonts(options.powerpointPath)
+      }
       pdfPath = await (options.exportStatic ?? exportPowerpointStatic)(prepared.convertSource, artifactsDir, sha1, signal, exchangeDir, options.powerpointPath)
     } finally {
       if (prepared.temporary) await rm(prepared.convertSource, { force: true }).catch(() => undefined)
@@ -362,7 +369,8 @@ export async function prepareStagedArtifacts(options: PrepareArtifactsOptions): 
         await (options.exportStatic ?? exportPowerpointStatic)(asset.sourcePath,mediaDir,asset.file.replace(/\.pdf$/,''),signal,exchangeDir,options.powerpointPath)
       } finally { await rm(asset.sourcePath,{force:true}).catch(()=>undefined) }
     }
-    const pages = countPdfPages(await readFile(pdfPath))
+    const pdf = await readFile(pdfPath)
+    const pages = countPdfPages(pdf)
     if (pages !== visibleSlides) throw new PreparationFailure('io', `PowerPoint exported ${pages} pages for ${visibleSlides} visible (${allSlides} total) slides`, 'validate')
     const identityAfter = await sourceIdentity(originalPath)
     if (!sameIdentity(identityBefore, identityAfter)) throw new PreparationFailure('source_changed', 'Source changed during preparation', 'publish')
@@ -371,12 +379,33 @@ export async function prepareStagedArtifacts(options: PrepareArtifactsOptions): 
       sha1, sourceSha1: options.sourceSha1, totalSlides: pages,
       slideNumbering: validated.slideNumbering,
       slideMedia: validated.slideMedia, slideTransitions: validated.slideTransitions, slideBuilds: validated.slideBuilds ?? {}, slideLinks: validated.slideLinks ?? {}, slideKiosk: validated.slideKiosk === true,
-      pageNotes: prepared.pageNotes, fonts: [],
+      pageNotes: prepared.pageNotes, fonts: substitutedFonts(prepared.fonts, pdf),
       artifactsDir, identity: identityAfter, hasManifest: validated.hasManifest,
     }
   }
-  log(`pptx-media: parsing ${stagedPath}`) // i18n-ok: worker/main error
-  const prepared = await preparePptxMedia(stagedPath, sha1, rootsFor(artifactsDir))
+  // Legacy PowerPoint stores animation property names as UTF-16LE. Keep
+  // ordinary decks on their direct PDF path, including large media decks.
+  let mediaSource = stagedPath
+  if (extension === '.ppt') {
+    const marker = Buffer.from('fillcolor', 'utf16le')
+    let tail = Buffer.alloc(0)
+    for await (const chunk of createReadStream(stagedPath, { signal })) {
+      const bytes = Buffer.concat([tail, chunk])
+      if (bytes.includes(marker)) {
+        try {
+          mediaSource = await convert({ sofficePath, sourcePath: stagedPath, outputDir: stageDir,
+            profileDir, timeoutMs, signal, outputFormat: 'pptx' })
+        } catch (error) {
+          if (signal?.aborted || (error as { code?: string }).code !== 'io') throw error
+          log('Legacy animation export failed, using original PPT')
+        }
+        break
+      }
+      tail = bytes.subarray(1 - marker.length)
+    }
+  }
+  log(`pptx-media: parsing ${mediaSource}`) // i18n-ok: worker/main error
+  const prepared = await preparePptxMedia(mediaSource, sha1, rootsFor(artifactsDir))
   if (signal?.aborted) throw new PreparationFailure('cancelled', 'Preparation cancelled', 'parse') // i18n-ok: worker/main error
 
   const convertPdf = (sourcePath: string, outputDir: string) => convert({
@@ -385,7 +414,7 @@ export async function prepareStagedArtifacts(options: PrepareArtifactsOptions): 
   })
   let generated: string
   try {
-    generated = await convertPdf(prepared.convertSource, artifactsDir)
+    generated = await convertPdf(extension === '.ppt' && !prepared.temporary ? stagedPath : prepared.convertSource, artifactsDir)
   } finally {
     if (prepared.temporary) await rm(prepared.convertSource, { force: true }).catch(() => undefined)
   }
@@ -409,7 +438,7 @@ export async function prepareStagedArtifacts(options: PrepareArtifactsOptions): 
   let validated = await validateArtifacts(artifactsDir, sha1)
   // Деградация разбора: конвертировали оригинал. Manifest v7 с пустыми
   // оверлеями сохраняет экспорт/перенос проекта рабочим и не врёт о страницах.
-  if (!validated.hasManifest && extname(stagedPath).toLowerCase() === '.pptx') {
+  if (!validated.hasManifest && (extension === '.pptx' || extension === '.ppt')) {
     await writeFile(join(artifactsDir, `${sha1}.media.json`), JSON.stringify({
       version: PPTX_MANIFEST_VERSION,
       rebuilt: false,

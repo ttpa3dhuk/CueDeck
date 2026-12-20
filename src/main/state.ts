@@ -243,8 +243,18 @@ export class StateStore {
     )
     if (slideChanged && this.state.slideMenuOpen && partial.slideMenuOpen === undefined)
       partial = { ...partial, slideMenuOpen: false, slideMenuOpenedAt: undefined }
-    if (slideChanged && this.state.slideTriggerState)
-      partial = { ...partial, slideTriggerState: undefined }
+    if (slideChanged && (this.state.slideTriggerState || this.state.slideTriggerHistory)) {
+      const reset = Object.hasOwn(partial, 'slideMedia') ||
+        (partial.pdfSha1 !== undefined && partial.pdfSha1 !== this.state.pdfSha1) ||
+        (partial.pdfPath !== undefined && partial.pdfPath !== this.state.pdfPath)
+      let history = reset ? undefined : this.state.slideTriggerHistory
+      const from = this.state.currentSlide
+      if (!reset && this.state.slideTriggerState &&
+          this.state.slideMedia.some(media => media.slide === from && media.interactive?.retainOnReturn)) {
+        history = { ...history, [from]: this.state.slideTriggerState }
+      }
+      partial = { ...partial, slideTriggerHistory: history, slideTriggerState: history?.[partial.currentSlide ?? from] }
+    }
     if (slideChanged && (partial.fileKind ?? this.state.fileKind) === 'pptx' && partial.slideEnteredAt === undefined)
       partial = { ...partial, slideEnteredAt: Date.now() }
     if (slideChanged && this.state.slideAdvanceStep !== undefined)

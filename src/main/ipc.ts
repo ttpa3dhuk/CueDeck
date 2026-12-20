@@ -1,3 +1,5 @@
+import { isMicrosoftFont } from '../shared/ms-fonts.js'
+import { findEnabledListPosition } from '../shared/list-playback'
 import { getPowerpointPath, setPowerpointPath } from './display-mapping.js'
 import { powerpointVersion } from './powerpoint-version.js'
 import { probeDxv, resolveDxvTools } from './dxv-decoder.js'
@@ -55,7 +57,8 @@ import {
   videoRangeEnd,
   videoRangeStart,
 } from '../shared/video-range.js'
-import { frameTimelines } from './frame-timeline.js'
+import { execFile } from 'node:child_process'
+import { frameTimelines, resolveFfprobeCommand } from './frame-timeline.js'
 import { VideoInOutController } from './video-inout.js'
 import { VideoBoundaryScheduler } from './video-boundary.js'
 import { autoVideoIdentity, autoVideoStillTargets, autoVideoTarget } from '../shared/video-auto-advance.js'
@@ -179,7 +182,7 @@ const ALL_SUPPORTED_EXTS = [
   ...PDF_EXTS,
   ...PPTX_EXTS,
   ...IMAGE_EXTS,
-  'html', 'htm',
+  'html', 'htm', 'cdhtml',
   ...VIDEO_EXTS,
   ...AUDIO_FILE_EXTENSIONS,
 ]
@@ -191,7 +194,7 @@ const IMAGE_EXTS_ARR = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp']
 const openDialogFilters = (): Electron.FileFilter[] => [
   { name: t('Все поддерживаемые'), extensions: ALL_SUPPORTED_EXTS },
   { name: 'PDF', extensions: ['pdf'] },
-  { name: 'HTML', extensions: ['html', 'htm'] },
+  { name: 'HTML', extensions: ['html', 'htm', 'cdhtml'] },
   { name: 'PowerPoint / Keynote', extensions: ['pptx', 'ppt', 'odp', 'key'] },
   { name: t('Видео'), extensions: VIDEO_EXTS_ARR },
   { name: t('Аудио'), extensions: AUDIO_FILE_EXTENSIONS },
@@ -207,7 +210,7 @@ export function kindOf(path: string): FileKind | null {
   if (isLiveUri(path)) return 'live'
   const ext = extOf(path)
   if (PDF_EXTS.has(ext)) return 'pdf'
-  if (ext === 'html' || ext === 'htm') return 'html'
+  if (ext === 'html' || ext === 'htm' || ext === 'cdhtml') return 'html'
   if (IMAGE_EXTS.has(ext)) return 'image'
   if (PPTX_EXTS.has(ext)) return 'pptx'
   if (VIDEO_EXTS.has(ext) || isAudioFile(path)) return 'video'
@@ -295,7 +298,42 @@ function resetPreparation(): void {
   preparationUi.reset()
 }
 
-async function inspectFile(filePath: string, opts: { playlistId?: string | null; backend?: PresentationBackend; forceLocalCache?: boolean; cacheSourcePath?: string; cacheProjectPath?: string | null; reportFontIssues?: boolean } = {}): Promise<InspectedFile> {
+const fontsDir = (): string | null => {
+  if (process.platform === 'darwin') return join(homedir(), 'Library', 'Fonts')
+  if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
+    return join(process.env.LOCALAPPDATA, 'Microsoft', 'Windows', 'Fonts')
+  }
+  return null
+}
+const fontHooks: FontHooks =
+  process.platform === 'win32' ? { install: installWinFont, uninstall: uninstallWinFont } : {}
+const fontsList = (): string => join(app.getPath('userData'), 'added-fonts.json')
+
+const googleFontInstalls = new Map<string, Promise<number>>()
+let googleFontWrite = Promise.resolve()
+
+async function installGoogleFamily(
+  family: NonNullable<Awaited<ReturnType<typeof findGoogleFont>>>,
+  request: Parameters<typeof findGoogleFont>[1],
+): Promise<number> {
+  const dir = fontsDir()
+  if (!dir) return 0
+  const pending = googleFontInstalls.get(family.root)
+  if (pending) return pending
+  const task = withGoogleFontFiles(family, request, paths => {
+    const write = googleFontWrite.then(() => addFonts(paths, dir, fontsList(), fontHooks))
+    googleFontWrite = write.then(() => undefined, () => undefined)
+    return write
+  }).then(result => result.added.length - result.failed.length)
+  googleFontInstalls.set(family.root, task)
+  try {
+    return await task
+  } finally {
+    googleFontInstalls.delete(family.root)
+  }
+}
+
+async function inspectFile(filePath: string, { isCurrent = () => true, ...opts }: { isCurrent?: () => boolean; playlistId?: string | null; backend?: PresentationBackend; forceLocalCache?: boolean; cacheSourcePath?: string; cacheProjectPath?: string | null; reportFontIssues?: boolean } = {}): Promise<InspectedFile> {
   if (store.get().testScreen.automatic) store.patch({ testScreen: { ...store.get().testScreen, automatic: false } })
   const kind = kindOf(filePath)
   if (!kind) throw new Error(t('Неподдерживаемый формат файла'))
@@ -324,11 +362,37 @@ async function inspectFile(filePath: string, opts: { playlistId?: string | null;
     totalSlides = inspected.totalSlides
   } else if (kind === 'pptx') {
     const entry = store.get().playlist.find(item => item.id === opts.playlistId && item.filePath === filePath)
-    const prepared = await preparationUi.prepare(filePath, {
-      ...opts, priority: 'foreground',
+    const options = {
+      ...opts, priority: 'foreground' as const,
       backend: opts.backend ?? (entry ? playlistPptxBackend(entry) : undefined),
       cacheProjectPath: opts.cacheProjectPath === undefined ? store.get().projectPath : opts.cacheProjectPath,
-    })
+    }
+    let prepared = await preparationUi.prepare(filePath, options)
+    if (opts.reportFontIssues !== false && fontsDir() && prepared.fonts.length) {
+      const deadline = AbortSignal.timeout(8_000)
+      const request: Parameters<typeof findGoogleFont>[1] = (url, init) =>
+        net.fetch(url, { ...init, signal: AbortSignal.any([deadline, ...(init.signal ? [init.signal] : [])]) })
+      const candidates = [...new Set(prepared.fonts)].filter(name => !isMicrosoftFont(name))
+      let added = 0
+      for (let offset = 0; offset < candidates.length && isCurrent() && !deadline.aborted; offset += 3) {
+        const batch = await Promise.allSettled(candidates.slice(offset, offset + 3).map(async name => {
+          const family = await findGoogleFont(name, request)
+          return family && isCurrent() ? installGoogleFamily(family, request) : 0
+        }))
+        for (const result of batch) if (result.status === 'fulfilled') added += result.value
+      }
+      if (added && isCurrent()) {
+        try {
+          prepared = await preparationUi.prepare(filePath, { ...options, forceLocalCache: true, refreshPowerpointFonts: true })
+        } catch (error) {
+          log.warn('[fonts] Automatic rebuild failed, keeping the prepared presentation', error)
+          if (isCurrent()) {
+            setFontIssues(filePath, prepared.fonts)
+            store.patch({ preparations: { ...store.get().preparations, [filePath]: { phase: 'ready' } } })
+          }
+        }
+      }
+    }
     sha1 = prepared.sha1
     // Static PDF pages can differ from LibreOffice's animation-step pages.
     // Keep operator edits in a separate sidecar so page N never inherits a
@@ -414,7 +478,8 @@ function clearListTimer(): void {
 export function stopListPlayback(): void {
   listStepGeneration++
   clearListTimer()
-  if (activeListId === null) return
+  // A finished one-pass list retains its last position until the next TAKE.
+  if (activeListId === null && store.get().listIndex < 0 && store.get().listPos < 0) return
   activeListId = null
   listOrder = []
   store.patch({ listIndex: -1, listPos: -1 })
@@ -429,11 +494,11 @@ function listEntryById(id: string | null): PlaylistEntry | undefined {
 }
 
 /** Показать элемент списка с индексом index; при выходе за край — цикл или стоп. */
-async function playListItem(entryId: string, pos: number, transition?: TakeTransition): Promise<void> {
+async function playListItem(entryId: string, pos: number, transition?: TakeTransition, direction: 1 | -1 = 1): Promise<void> {
   const generation = ++listStepGeneration
   const entry = listEntryById(entryId)
   const items = entry?.items ?? []
-  if (!entry || items.length === 0) {
+  if (!entry || !items.some(item => item.enabled !== false)) {
     stopListPlayback()
     return
   }
@@ -443,7 +508,8 @@ async function playListItem(entryId: string, pos: number, transition?: TakeTrans
   }
 
   const mode = listModeOf(entry)
-  if (pos >= items.length || pos < 0) {
+  pos = findEnabledListPosition(items, listOrder, pos, direction)
+  if (pos < 0) {
     // Дошли до края: 'once' встаёт на последнем элементе (гасить зал по концу
     // пачки — сюрприз для зала), остальные режимы идут по новой. Вперемешку
     // на каждом проходе тасуется заново, иначе «случайный» порядок повторяется.
@@ -452,18 +518,18 @@ async function playListItem(entryId: string, pos: number, transition?: TakeTrans
       return
     }
     listOrder = buildListOrder(entry)
-    pos = pos < 0 ? items.length - 1 : 0
+    pos = findEnabledListPosition(items, listOrder, direction < 0 ? listOrder.length - 1 : 0, direction)
   }
 
   activeListId = entryId
-  const index = listOrder[pos] ?? pos
+  const index = listOrder[pos]
   const item = items[index]
   store.patch({ listIndex: index, listPos: pos })
   const res = await openFile(item.path, { playlistId: entryId, fromList: true, transition })
   if (generation !== listStepGeneration || res.cancelled) return
   if (!res.ok) {
     // Битый или пропавший файл не должен вешать всю пачку — идём дальше.
-    if (items.length > 1) scheduleListAdvance(entry, 0.5, generation)
+    if (items.filter(item => item.enabled !== false).length > 1) scheduleListAdvance(entry, 0.5, generation)
     return
   }
   if (item.kind === 'video') {
@@ -491,7 +557,7 @@ export async function startListPlayback(entryId: string, transition?: TakeTransi
 /** Шаг по списку кликером/клавишами; direction = ±1. */
 export async function stepList(direction: number): Promise<void> {
   if (!activeListId) return
-  await playListItem(activeListId, store.get().listPos + direction)
+  await playListItem(activeListId, store.get().listPos + direction, undefined, direction < 0 ? -1 : 1)
 }
 
 export function isListPlaying(): boolean {
@@ -536,7 +602,9 @@ async function openFile(
   if (!opts.fromList) stopListPlayback()
   const previousFramePath = store.get().fileKind === 'video' ? store.get().pdfPath : null
   try {
-    const info = await inspectFile(filePath, { playlistId: opts.playlistId })
+    const info = await inspectFile(filePath, {
+      playlistId: opts.playlistId, isCurrent: () => generation === programOpenGeneration,
+    })
     if (generation !== programOpenGeneration) return { ok: false, cancelled: true }
     if (opts.expectedProgram && autoVideoIdentity(store.get()) !== opts.expectedProgram) return { ok: false, cancelled: true }
     if (opts.expectedProgram && !autoVideoStillTargets(store.get(), opts.playlistId, filePath)) return { ok: false, cancelled: true }
@@ -639,7 +707,9 @@ async function loadPreview(
   pendingDeckLoads++
   const previousFramePath = store.get().preview.kind === 'video' ? store.get().preview.path : null
   try {
-    const info = await inspectFile(filePath, { playlistId: opts.playlistId })
+    const info = await inspectFile(filePath, {
+      playlistId: opts.playlistId, isCurrent: () => generation === previewOpenGeneration,
+    })
     if (generation !== previewOpenGeneration) return { ok: false, cancelled: true }
     if (opts.playlistId && !store.get().playlist.some(e => e.id === opts.playlistId)) return { ok: false, cancelled: true }
     const playlistId = opts.playlistId ?? null
@@ -1474,6 +1544,7 @@ export function registerIpcHandlers(): void {
       ? state.playlist.find((e) => e.id === p.playlistId && e.kind === 'list')
       : undefined
     if (previewList) {
+      if (!previewList.items?.some(item => item.enabled !== false)) return
       store.patch({ previewListIndex: -1 })
       store.patchPreview(initialDeckState())
       void startListPlayback(previewList.id, transition)
@@ -2173,6 +2244,28 @@ export function registerIpcHandlers(): void {
     return appendListEntry(res.filePaths)
   })
 
+  ipcMain.handle('playlist:take-list-item', async (event, id: string, index: number, path: string): Promise<OpenPdfResult> => {
+    requireOperator(event)
+    const item = listEntryById(id)?.items?.[index]
+    if (!item || item.path !== path) return { ok: false }
+    // A direct TAKE shows one item. The list timer must not replace it.
+    return openFile(item.path, { autoPlayVideo: item.kind === 'video' })
+  })
+
+  ipcMain.handle('playlist:list-video-duration', async (event, id: string, path: string): Promise<number | null> => {
+    requireOperator(event)
+    const item = listEntryById(id)?.items?.find(item => item.kind === 'video' && item.path === path)
+    if (!item) return null
+    return new Promise(resolve => {
+      execFile(resolveFfprobeCommand(), [
+        '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', '-i', item.path,
+      ], { timeout: 5000, windowsHide: true, maxBuffer: 16_384 }, (error, stdout) => {
+        const seconds = Number(stdout.trim())
+        resolve(!error && Number.isFinite(seconds) && seconds > 0 ? seconds : null)
+      })
+    })
+  })
+
   /** Правка содержимого списка: порядок, удаление, добавление, секунды на фото. */
   ipcMain.handle(
     'playlist:update-list',
@@ -2229,7 +2322,7 @@ export function registerIpcHandlers(): void {
       const picked = res.filePaths[0]
       const kind = kindOf(picked)
       if (kind !== 'image' && (kind !== 'video' || isAudioFile(picked))) return false
-      items[payload.index] = { path: picked, fileName: basename(picked), kind }
+      items[payload.index] = { ...old, path: picked, fileName: basename(picked), kind }
       store.patch({
         playlist: store.get().playlist.map((x) => (x.id === payload.id ? { ...x, items } : x)),
       })
@@ -2473,12 +2566,14 @@ export function registerIpcHandlers(): void {
   ipcMain.handle('playlist:activate', async (_e, id: string): Promise<OpenPdfResult> => {
     const entry = store.get().playlist.find((e) => e.id === id)
     if (!entry) return { ok: false, error: 'Entry not found' }
-    // Список в превью показывает первый элемент — посмотреть, что за пачка.
+    // Начинаем с первого включённого элемента. Если всё выключено, оставляем просмотр пачки.
     // Крутить её в превью незачем: это подготовка, а не эфир.
     if (entry.kind === 'list') {
-      const first = entry.items?.[0]
+      const items = entry.items ?? []
+      const firstIndex = Math.max(0, items.findIndex(item => item.enabled !== false))
+      const first = items[firstIndex]
       if (!first) return { ok: false, error: t('Список пуст — добавь фото или ролики') }
-      store.patch({ previewListIndex: 0 })
+      store.patch({ previewListIndex: firstIndex })
       return loadPreview(first.path, { playlistId: id })
     }
     store.patch({ previewListIndex: -1 })
@@ -2494,8 +2589,11 @@ export function registerIpcHandlers(): void {
       if (!entry.items || entry.items.length === 0) {
         return { ok: false, error: t('Список пуст — добавь фото или ролики') }
       }
+      const firstEnabled = entry.items.find(item => item.enabled !== false)
+      if (!firstEnabled) return { ok: false, error: t('В списке всё выключено') }
       await startListPlayback(id)
-      return { ok: true, path: entry.items[0].path }
+      return { ok: true, path: listOrder[store.get().listPos] !== undefined
+        ? entry.items[listOrder[store.get().listPos]].path : firstEnabled.path }
     }
     return openFile(entry.filePath, { playlistId: id, durationMs: entry.durationMs, startOnTake: true, autoPlayVideo: play === true })
   })
@@ -2765,16 +2863,6 @@ export function registerIpcHandlers(): void {
    * Windows\Fonts + регистрация) — LibreOffice берёт шрифты лишь у системы.
    * Список добавленного ведём, чтобы «Убрать» стирало ровно это.
    */
-  const fontsDir = (): string | null => {
-    if (process.platform === 'darwin') return join(homedir(), 'Library', 'Fonts')
-    if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
-      return join(process.env.LOCALAPPDATA, 'Microsoft', 'Windows', 'Fonts')
-    }
-    return null
-  }
-  const fontHooks: FontHooks =
-    process.platform === 'win32' ? { install: installWinFont, uninstall: uninstallWinFont } : {}
-  const fontsList = (): string => join(app.getPath('userData'), 'added-fonts.json')
 
   ipcMain.handle('fonts:google', async (event, path: unknown, name: unknown, install: boolean) => {
     requireOperator(event)
@@ -2782,10 +2870,7 @@ export function registerIpcHandlers(): void {
     const family = await findGoogleFont(name, net.fetch)
     if (!family) return { found: false }
     if (install !== true) return { found: true }
-    const dir = fontsDir()
-    if (!dir) return { found: true, added: 0 }
-    const result = await withGoogleFontFiles(family, net.fetch, paths => addFonts(paths, dir, fontsList(), fontHooks))
-    return { found: true, added: result.added.length - result.failed.length }
+    return { found: true, added: await installGoogleFamily(family, net.fetch) }
   })
 
   ipcMain.handle('fonts:info', async () => ({

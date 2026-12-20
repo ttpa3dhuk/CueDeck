@@ -224,6 +224,7 @@ export class PresentationCache {
     const pdfPath = join(root, `${sha1}.pdf`)
     const pdf = await stat(pdfPath).catch(() => null)
     if (!pdf?.isFile() || pdf.size === 0) return null
+    if (!meta.hasManifest && meta.sourcePath.toLowerCase().endsWith('.ppt')) return null
     if (meta.hasManifest) {
       try {
         const manifest = JSON.parse(await readFile(join(root, `${sha1}.media.json`), 'utf8'))

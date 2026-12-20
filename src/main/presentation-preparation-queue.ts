@@ -35,6 +35,7 @@ export class PreparationError extends Error {
 }
 
 export interface WorkerPrepareInput {
+  refreshPowerpointFonts?: boolean
   requestId: string
   filePath: string
   stageDir: string
@@ -110,6 +111,7 @@ export interface PreparedJobView {
   cacheProjectPath: string | null
   priority: PreparationPriority
   forceLocalCache: boolean
+  refreshPowerpointFonts?: boolean
 }
 
 interface Job extends PreparedJobView {
@@ -308,6 +310,7 @@ export class PresentationPreparationQueue {
       powerpointPath,
       priority,
       forceLocalCache,
+      refreshPowerpointFonts: options.refreshPowerpointFonts,
       cacheSourcePath,
       cacheProjectPath,
       generation: this.nextGeneration(),
@@ -422,6 +425,7 @@ export class PresentationPreparationQueue {
         filePath: job.filePath,
         stageDir: job.stageDir,
         powerpointPath: job.powerpointPath,
+        refreshPowerpointFonts: job.refreshPowerpointFonts,
         sofficePath,
         backend: job.backend,
         backendVersion: job.backendVersion,

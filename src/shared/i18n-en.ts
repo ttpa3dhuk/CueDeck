@@ -711,11 +711,16 @@ export const EN: Record<string, string> = {
   '+ Добавить файлы…': '+ Add files…',
   'Готово': 'Done',
   'Пусто — добавь фотографии или ролики.': 'Empty — add photos or clips.',
-  'ВИДЕО': 'VIDEO',
   'ФОТО': 'PHOTO',
   'Файл не найден — переехал или удалён': 'File not found — moved or deleted',
   'Заменить…': 'Replace…',
   'Указать, где теперь лежит этот файл': 'Point to where this file is now',
+  'Включить в воспроизведение': 'Include in playback',
+  'В списке всё выключено': 'All items in the list are disabled',
+  'HTML · клик по кадру включает управление': 'HTML · click the frame to control the deck',
+  'HTML · клавиши управляют презентацией · Esc — выход': 'HTML · keys control the deck · Esc to exit',
+  'Не удалось определить длительность': 'Could not read the duration',
+  'Двойной клик — показать в эфире': 'Double-click to take to program',
   'Убрать из списка': 'Remove from list',
 
   // ── Окно «Захват» (внешний вход) ──

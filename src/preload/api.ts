@@ -401,6 +401,8 @@ export interface PresenterApi {
     /** Список: пачка фото/роликов одной записью (сбор гостей, перерыв). */
     addList(): Promise<PlaylistEntry[]>
     /** Правка содержимого списка: порядок, удаление, секунды на фото. */
+    takeListItem(id: string, index: number, path: string): Promise<OpenPdfResult>
+    listVideoDuration(id: string, path: string): Promise<number | null>
     updateList(id: string, payload: { items?: ListItem[]; photoSec?: number; listMode?: ListMode; fadeMs?: number }): Promise<void>
     /** Заменить один материал списка (фото переехало). */
     relocateItem(id: string, index: number): Promise<boolean>

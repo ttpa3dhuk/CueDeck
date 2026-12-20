@@ -7,7 +7,7 @@ import type { SlideBuildAnimation } from './types.js'
 import type { PlaylistEntry, SlideMedia } from './types.js'
 
 /** Версия OOXML-манифеста (pptx-media). Формат уже используется проектами. */
-export const PPTX_MANIFEST_VERSION = 14
+export const PPTX_MANIFEST_VERSION = 16
 
 export function isCurrentPptxManifest(manifest: { version?: unknown; renderer?: unknown }): boolean {
   // Older manifests can omit authored motion, transitions and audio cues.
@@ -41,6 +41,7 @@ export interface PreparationOptions {
   backend?: PresentationBackend
   priority?: PreparationPriority
   forceLocalCache?: boolean
+  refreshPowerpointFonts?: boolean
   cacheSourcePath?: string
   cacheProjectPath?: string | null
 }
@@ -131,6 +132,7 @@ export type PreparationWorkerRequest =
       filePath: string
       stageDir: string
       powerpointPath?: string | null
+      refreshPowerpointFonts?: boolean
       sofficePath: string | null
       backend: PresentationBackend
       backendVersion: string

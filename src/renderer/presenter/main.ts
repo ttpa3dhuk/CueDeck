@@ -1,3 +1,4 @@
+import type { ListItem } from '../../shared/types'
 import { setupTimerHints } from './timer-hints'
 import { DxvOverlayView } from '../shared/dxv-overlay-view'
 import { dxvEnabled } from '../../shared/dxv-enabled'
@@ -10,6 +11,7 @@ import { buildAudioPlayer } from './audio-player'
 import { isAudioFile } from '../../shared/audio-file'
 import { videoReportId } from '../../shared/program-source'
 import { slidePosition, pageForSlideLabel } from '../../shared/slide-numbering'
+import { slideActorAt } from '../../shared/slide-triggers'
 import { SlideInteractive } from '../shared/slide-interactive'
 import { SlideLinkButtons } from '../shared/slide-link-buttons'
 import { SlideVisitedLinks, visitedLinkCrops } from '../shared/slide-visited-links'
@@ -376,7 +378,10 @@ function updateMediaOverlay(state: AppState): void {
     const links = canClick ? (state.slideLinks?.[currentSlide] ?? []).filter(link => !isVisitedLink(state, currentSlide, link)) : []
     const actions = canClick ? state.slideMedia.filter(media => media.slide === currentSlide).flatMap(media => media.clickActions ?? []) : []
     slideLinks.update([
-      ...(canClick && slideInteractive.ready() ? interactive?.triggers ?? [] : []).map(trigger => ({
+      ...(canClick && slideInteractive.ready() ? interactive?.triggers ?? [] : []).filter(trigger => {
+        const layer = interactive?.layers.find(item => item.shape === trigger.shape)
+        return !layer || slideActorAt(layer, state.slideTriggerState, Date.now()).value.opacity > 0
+      }).map(trigger => ({
         rect: trigger.rect,
         label: trigger.label,
         click: () => { void window.api.pptx.runTrigger(pdfSha1!, currentSlide, trigger.id, state.takeTransition?.id) },
@@ -4834,6 +4839,9 @@ let listEditingId: string | null = null
 /** Кто перетаскивается сейчас и какая строка выбрана (её двигают ↑/↓). */
 let listDragFrom: number | null = null
 let listSelectedIndex = -1
+const listVideoDurations = new Map<string, Promise<number | null>>()
+let renderedListItems: readonly ListItem[] | undefined
+let renderedListMissingPaths: readonly string[] | undefined
 
 function renderListItems(): void {
   const box = document.getElementById('list-items')
@@ -4843,17 +4851,38 @@ function renderListItems(): void {
   const items = entry?.items ?? []
   const playingIdx = state.currentPlaylistId === listEditingId ? state.listIndex : -1
 
+  // Timer and playhead patches must not replace the target between the two clicks.
+  if (renderedListItems === items && renderedListMissingPaths === state.missingPaths) {
+    box.querySelectorAll('.list-row').forEach((row, i) => row.classList.toggle('playing', i === playingIdx))
+    return
+  }
+  renderedListItems = items
+  renderedListMissingPaths = state.missingPaths
+
   if (items.length === 0) {
     box.innerHTML = `<div class="list-empty">${t('Пусто — добавь фотографии или ролики.')}</div>`
     return
   }
   box.innerHTML = ''
+  const listId = listEditingId
+  const durations: Array<{ path: string; label: HTMLElement }> = []
   items.forEach((item, i) => {
     const row = document.createElement('div')
     row.className = 'list-row'
     row.draggable = true
     row.dataset.index = String(i)
     row.tabIndex = 0
+    row.title = t('Двойной клик — показать в эфире')
+    row.addEventListener('dblclick', async event => {
+      if (!(event.target instanceof HTMLElement) || event.target.closest('button, input')) return
+      event.stopPropagation()
+      try {
+        const result = await window.api.playlist.takeListItem(listId, i, item.path)
+        if (!result.ok && result.error) showBanner(t('Ошибка: {error}', { error: result.error }), 8000)
+      } catch (error) {
+        showBanner(t('Ошибка: {error}', { error: String(error) }), 8000)
+      }
+    })
     row.classList.toggle('playing', i === playingIdx)
     row.classList.toggle('selected', i === listSelectedIndex)
 
@@ -4861,14 +4890,12 @@ function renderListItems(): void {
     idx.className = 'idx'
     idx.textContent = String(i + 1)
 
-    const tag = document.createElement('span')
-    tag.className = 'tag'
-    tag.textContent = item.kind === 'video' ? t('ВИДЕО') : t('ФОТО')
-
     const nm = document.createElement('span')
     nm.className = 'nm'
     nm.textContent = item.fileName
-    nm.title = item.path
+    row.addEventListener('mouseenter', () => {
+      row.title = nm.scrollWidth > nm.clientWidth ? item.fileName : t('Двойной клик — показать в эфире')
+    })
 
     // Пропавший материал видно поимённо: в пачке из сорока фотографий «где-то
     // чего-то нет» бесполезно.
@@ -4933,11 +4960,54 @@ function renderListItems(): void {
       reorderListItems(listDragFrom, i)
     })
 
-    row.append(idx, tag, nm)
+    const enabled = document.createElement('input')
+    enabled.type = 'checkbox'
+    enabled.checked = item.enabled !== false
+    enabled.title = t('Включить в воспроизведение')
+    enabled.setAttribute('aria-label', `${enabled.title}: ${item.fileName}`)
+    enabled.addEventListener('keydown', (event) => {
+      if (event.key === ' ') event.stopPropagation()
+    })
+    enabled.addEventListener('change', () => {
+      if (!listEditingId) return
+      const currentItems = getState().playlist.find(entry => entry.id === listEditingId)?.items
+      if (!currentItems?.[i]) return
+      void window.api.playlist.updateList(listEditingId, {
+        items: currentItems.map((current, index) => index === i ? { ...current, enabled: enabled.checked } : current),
+      })
+    })
+    row.append(enabled, idx)
+    if (item.kind === 'image') {
+      const tag = document.createElement('span')
+      tag.className = 'tag'
+      tag.textContent = t('ФОТО')
+      row.append(tag)
+    }
+    row.append(nm)
+    if (item.kind === 'video') {
+      const length = document.createElement('span')
+      length.className = 'list-video-duration'
+      length.textContent = '…'
+      row.append(length)
+      durations.push({ path: item.path, label: length })
+    }
     if (fix) row.append(fix)
     row.append(sourceButton, del)
     box.append(row)
   })
+  void (async () => {
+    for (const { path, label } of durations) {
+      if (!label.isConnected || listEditingId !== listId) break
+      let pending = listVideoDurations.get(path)
+      if (!pending) {
+        pending = window.api.playlist.listVideoDuration(listId, path).catch(() => null)
+        listVideoDurations.set(path, pending)
+      }
+      const seconds = await pending
+      label.textContent = seconds === null ? '—' : formatClock(seconds)
+      if (seconds === null) label.title = t('Не удалось определить длительность')
+    }
+  })()
 }
 
 /** Перенос элемента списка на новое место (мышью или клавишами). */
@@ -4952,6 +5022,8 @@ function reorderListItems(from: number, to: number): void {
 }
 
 function openListModal(entry: PlaylistEntry): void {
+  listVideoDurations.clear()
+  renderedListItems = undefined
   listEditingId = entry.id
   listSelectedIndex = -1
   const sec = document.getElementById('list-photo-sec') as HTMLInputElement | null

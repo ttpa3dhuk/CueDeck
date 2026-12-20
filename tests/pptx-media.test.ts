@@ -946,3 +946,33 @@ it.each(['libreoffice', 'powerpoint'] as const)('imports one linked self-hide ba
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+describe('PowerPoint action buttons', () => {
+  const dir = join(tmpdir(), 'cuedeck-action-sound-deck')
+  afterAll(async () => { await rm(dir, { recursive: true, force: true }) })
+
+  it.each(['powerpoint', 'libreoffice'] as const)('imports sound-only buttons, sounding jumps and Home in %s', async renderer => {
+    const button = (id: number, action: string, sound = true) =>
+      `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="button"><a:hlinkClick r:id="${id === 2 ? 'jump' : ''}" action="ppaction://${action}">` +
+      (sound ? '<a:snd r:embed="wav"/>' : '') + '</a:hlinkClick></p:cNvPr></p:nvSpPr>' +
+      '<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="800000" cy="800000"/></a:xfrm></p:spPr></p:sp>'
+    const rels = slideRels(null).replace('</Relationships>',
+      `<Relationship Id="wav" Type="${REL}/audio" Target="../media/click.wav"/>` +
+      `<Relationship Id="jump" Type="${REL}/slide" Target="slide2.xml"/></Relationships>`)
+    const deck = await buildDeck(dir, {
+      ...NOTES_DECK,
+      'ppt/slides/slide1.xml': slideXml(button(2, 'hlinksldjump')),
+      'ppt/slides/slide2.xml': slideXml(button(3, 'noaction') + button(4, 'hlinkshowjump?jump=firstslide', false)),
+      'ppt/slides/_rels/slide1.xml.rels': rels,
+      'ppt/slides/_rels/slide2.xml.rels': rels,
+      'ppt/media/click.wav': 'sample',
+    })
+    const parsed = await preparePptxMedia(deck, 'action-sound-' + renderer, undefined, renderer)
+    expect(parsed.slideLinks?.[1]).toMatchObject([{ slide: 2, triggerShape: '2' }])
+    expect(parsed.slideLinks?.[2]).toMatchObject([{ slide: 1 }])
+    expect(parsed.slideMedia.find(m => m.slide === 2)).toMatchObject({
+      clickActions: [{ shape: '3' }],
+      audio: [{ shape: '3', trigger: 'click', file: 'click.wav', exclusive: true }],
+    })
+  })
+})

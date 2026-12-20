@@ -288,3 +288,24 @@ describe('presentation preparation converter', () => {
     expect(child.kill).toHaveBeenCalled()
   })
 })
+
+it('normalizes legacy fill animations in the private stage, even across a stream boundary', async () => {
+  const { stage } = await fixture()
+  const source = join(dir, 'buttons.ppt')
+  const original = Buffer.concat([Buffer.alloc(65532), Buffer.from('fillcolor', 'utf16le')])
+  await writeFile(source, original)
+  const staged = await stageSourceCopy(source, stage)
+  const convert = vi.fn(async (options: ConvertToPdfOptions) => {
+    if (options.outputFormat !== 'pptx') return fakeConverter()(options)
+    expect(options.sourcePath).toBe(staged.stagedPath)
+    expect(options.outputDir).toBe(stage)
+    const result = join(stage, 'source.pptx')
+    await writeFile(result, deck())
+    return result
+  })
+  const result = await prepareStagedArtifacts({ ...staged, originalPath: source, stageDir: stage,
+    sofficePath: '/fake/soffice', timeoutMs: 1000, convert })
+  expect(result.hasManifest).toBe(true)
+  expect(convert.mock.calls[0][0].outputFormat).toBe('pptx')
+  expect(await readFile(source)).toEqual(original)
+})

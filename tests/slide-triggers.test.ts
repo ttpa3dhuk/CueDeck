@@ -79,3 +79,29 @@ it('keeps two independent automatic wobble chains on the same shared clock', () 
   expect(slideActorAt(second, undefined, 1200, effects, 1000).effect?.rotations).toEqual(effects[1].rotations)
   expect(slideActorAt(first, undefined, 3200, effects, 1000).playing).toBe(true)
 })
+
+it('advances one score per click without clearing the other team or wrapping', () => {
+  const score = { ...a, advanceOne: true, effects: [effect('1', 0, 1), effect('2', 0, 1)] }
+  const first = startSlideTrigger(score, layers, undefined, 0)!
+  const both = startSlideTrigger(b, layers, first, 100)!
+  expect(layers.map(layer => slideActorAt(layer, both, 700).value.opacity)).toEqual([1, 0, 1])
+  const second = startSlideTrigger(score, layers, both, 800)!
+  expect(layers.map(layer => slideActorAt(layer, second, 900).value.opacity)).toEqual([0, 1, 1])
+  expect(startSlideTrigger(score, layers, second, 1700)).toBeNull()
+})
+
+it('changes fill from the current colour and keeps it during a dissolve', () => {
+  const visible = [{ ...layers[0], initiallyHidden: false }]
+  const fill = { original: '3399FF', from: '3399FF', to: 'FF3300' }
+  const red: SlideTrigger = { ...a, effects: [{ ...effect('1', 0, 1000), fill }] }
+  red.effects[0].from.opacity = 1
+  const green: SlideTrigger = { ...red, id: 'green', effects: [{ ...red.effects[0], fill: { ...fill, to: '00CC66' } }] }
+  const hide: SlideTrigger = { ...b, effects: [{ ...effect('1', 0, 500, false), dissolve: true }] }
+  const first = startSlideTrigger(red, visible, undefined, 0)!
+  const second = startSlideTrigger(green, visible, first, 1000)!
+  expect(second.actors['1'].at(-1)?.fill?.from).toBe('ff3300')
+  const last = startSlideTrigger(hide, visible, second, 2000)!
+  expect(last.actors['1'].at(-1)?.fill?.to).toBe('00cc66')
+  expect(slideActorAt(visible[0], last, 2250).value.opacity).toBe(.5)
+  expect(startSlideTrigger(red, visible, last, 3000)).toBeNull()
+})

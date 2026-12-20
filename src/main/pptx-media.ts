@@ -691,7 +691,21 @@ function inlineAudioCues(slideXml: string, shapes: Map<string, string>, rels: Ma
   const advances = advanceAudioCommands(slideXml)
   const clicks = interactiveSequences(slideXml).map(({ shape, sequence }) => ({ shape, commands: playCommands(sequence) }))
   const cues: Array<{ mediaEntry: string; cue: SlideAudioCue }> = []
+  // Action sounds and animation sounds use embedded WAV relationships, without an audioFile shape.
+  const actionSound = (shape: string, tag: string) => {
+    const target = rels.get(attrsOf(tag)['r:embed'])
+    if (!target) return
+    const mediaEntry = normalizeSlideTarget(target)
+    if (!AUDIO_EXTS.has(extOf(mediaEntry)) || cues.some(({ cue }) => cue.trigger === 'click' && cue.shape === shape)) return
+    cues.push({ mediaEntry, cue: { trigger: 'click', shape, file: mediaFileName(mediaEntry), volume: 1, loop: false, exclusive: true } })
+  }
   for (const [shapeId, shape] of shapes) {
+    const props = findBalanced(shape, 'p:cNvPr')
+    const action = props && shape.slice(props.start, props.end).match(/<a:hlinkClick\b[^>]*>\s*(<a:snd\b[^>]*>)/)
+    if (action) {
+      actionSound(shapeId, action[1])
+      if (!clicks.some(click => click.shape === shapeId)) clicks.push({ shape: shapeId, commands: [] })
+    }
     const sound = shape.match(/<a:audioFile\b[^>]*>/)?.[0]
     const target = sound && rels.get(attrsOf(sound)['r:link'])
     if (!target) continue
@@ -710,12 +724,16 @@ function inlineAudioCues(slideXml: string, shapes: Map<string, string>, rels: Ma
       cues.push({ mediaEntry, cue: { ...settings, file, ...trigger, delayMs: command.delayMs } })
     }
   }
+  for (const { shape, sequence } of interactiveSequences(slideXml)) {
+    const sound = sequence.match(/<p:sndTgt\b[^>]*>/)
+    if (sound) actionSound(shape, sound[0])
+  }
   return { cues, clicks }
 }
 
-function slideAudioShapes(contents: string): Map<string, string> {
+function slideAudioShapes(contents: string, groups = false): Map<string, string> {
   const ungrouped = topLevelBlocks(contents, 'p:grpSp').reduce((out, group) => out.replace(group, ''), contents)
-  return new Map(SHAPE_TAGS.flatMap(tag => topLevelBlocks(ungrouped, tag)).map(shape =>
+  return new Map(SHAPE_TAGS.flatMap(tag => topLevelBlocks(groups && tag === 'p:grpSp' ? contents : ungrouped, tag)).map(shape =>
     [attrsOf(shape.match(/<p:cNvPr\b[^>]*>/)?.[0] ?? '').id, shape]))
 }
 
@@ -1017,14 +1035,14 @@ function hotspotRect(shape: string, width: number, height: number): SlideMedia['
   return { x: clippedX, y: clippedY, w, h }
 }
 
-function shapeSlideLinks(shapes: Iterable<string>, rels: Map<string, string>, path: string, width: number, height: number) {
+function shapeSlideLinks(shapes: Iterable<string>, rels: Map<string, string>, path: string, width: number, height: number, firstSlide?: string) {
   return [...shapes].flatMap(shape => {
     const properties = findBalanced(shape, 'p:cNvPr')
     const links = properties ? shape.slice(properties.start, properties.end).matchAll(/<a:hlinkClick\b[^>]*>/g) : []
     for (const tag of links) {
       const attrs = attrsOf(tag[0])
-      if (attrs.action !== 'ppaction://hlinksldjump') continue
-      const target = rels.get(attrs['r:id'])
+      const target = attrs.action === 'ppaction://hlinkshowjump?jump=firstslide' && firstSlide
+        ? '/' + firstSlide : attrs.action === 'ppaction://hlinksldjump' ? rels.get(attrs['r:id']) : undefined
       const rect = hotspotRect(shape, width, height)
       if (target && rect) {
         const decoded = decodeXml(target)
@@ -1083,6 +1101,7 @@ type ParsedForegroundActor = Omit<SlideForegroundActor, 'page'> & { id: string }
 function timedEffects(sequence: string, startsOnEntry = false): Array<{ xml: string; startMs: number }> {
   const root = findBalanced(sequence, 'p:cTn')
   if (!root) return []
+  const clickTarget = attrsOf(sequence.match(/<p:spTgt\b[^>]*>/)?.[0] ?? '').spid
   const output: Array<{ xml: string; startMs: number }> = []
   const timing = new Map<string, { start: number; end: number }>()
   const visit = (node: string, offset: number, rootNode = false): void => {
@@ -1096,6 +1115,9 @@ function timedEffects(sequence: string, startsOnEntry = false): Array<{ xml: str
       const target = attrsOf(condition.match(/<p:tn\b[^>]*>/)?.[0] ?? '').val
       if (!Number.isFinite(ms) || ms < 0) return Infinity
       if (!evt) return offset + ms
+      // Impress repeats the trigger condition on the first child of the sequence.
+      if (evt === 'onClick' && !startsOnEntry && clickTarget &&
+          attrsOf(condition.match(/<p:spTgt\b[^>]*>/)?.[0] ?? '').spid === clickTarget) return offset + ms
       const source = timing.get(target)
       if (evt === 'onBegin' && source) return source.start + ms
       if (evt === 'onEnd' && source) return source.end + ms
@@ -1147,9 +1169,20 @@ function parseForegroundActors(sequence: string, shapes: Map<string, string>, wi
       to[axis] = values[1] - center
       durationMs = Math.max(durationMs, duration(command))
     }
+    let fill: SlideForegroundActor['fill']
+    let dissolve = false
+    if (applyVisibility && shape) for (const command of topLevelBlocks(effect, 'p:animClr')) {
+      if (!/<p:attrName>fillcolor<\/p:attrName>/i.test(command)) continue
+      const original = shape.match(/<a:solidFill>\s*<a:srgbClr val="([0-9a-f]{6})"/i)?.[1]
+      const color = command.match(/<p:to>\s*<a:srgbClr val="([0-9a-f]{6})"/i)?.[1]
+      if (!original || !color) continue
+      fill = { original, from: original, to: color }
+      durationMs = Math.max(durationMs, duration(command))
+    }
     for (const command of topLevelBlocks(effect, 'p:animEffect')) {
       const fade = attrsOf(command.match(/<p:animEffect\b[^>]*>/)?.[0] ?? '')
-      if (fade.filter !== 'fade') continue
+      dissolve = applyVisibility && fade.filter === 'dissolve'
+      if (!dissolve && fade.filter !== 'fade') continue
       from.opacity = fade.transition === 'in' ? 0 : 1
       to.opacity = fade.transition === 'out' ? 0 : 1
       const ms = duration(command)
@@ -1196,7 +1229,7 @@ function parseForegroundActors(sequence: string, shapes: Map<string, string>, wi
     }
     if (!durationMs) continue
     if (attrs.presetClass === 'exit' && to.opacity === 1 && !to.x && !to.y) to.opacity = 0
-    const motion = { startMs, durationMs, from, to, ...(rotations.length > 1 ? { rotations } : {}),
+    const motion = { startMs, durationMs, from, to, ...(fill ? { fill } : {}), ...(dissolve ? { dissolve } : {}), ...(rotations.length > 1 ? { rotations } : {}),
       ...(opacityFrames ? { opacityFrames } : {}), ...(scaleFrames ? { scaleFrames } : {}) }
     const existing = actors.find(actor => actor.id === id)
     if (existing) {
@@ -1459,7 +1492,7 @@ function transformPptx(data: Buffer, entries: ZipEntry[], renderer: 'libreoffice
   pres.slidePaths.forEach((path, index) => {
     const page = firstPage[index]
     const xml = text(path)
-    if (!page || !xml || !xml.includes('ppaction://hlinksldjump')) return
+    if (!page || !xml || !/ppaction:\/\/hlink(?:sldjump|showjump\?jump=firstslide)/.test(xml)) return
     const tree = findBalanced(xml, 'p:spTree')
     if (!tree) return
     const contents = xml.slice(tree.start, tree.end)
@@ -1483,7 +1516,7 @@ function transformPptx(data: Buffer, entries: ZipEntry[], renderer: 'libreoffice
     for (let step = 0; step <= steps.length; step++) {
       const hidden = new Set(steps.slice(step).flat().filter(target => target.whole).map(target => target.spid))
       const shown = shapes.filter(shape => !hidden.has(shape.match(/<p:cNvPr id="(\d+)"/)?.[1] ?? ''))
-      const links = shapeSlideLinks(shown, rels, path, pres.slideW, pres.slideH).flatMap(jump => {
+      const links = shapeSlideLinks(shown, rels, path, pres.slideW, pres.slideH, pres.slidePaths[0]).flatMap(jump => {
         const slide = pageByPath.get(jump.path)
         return slide && jump.path !== path ? [{ slide, rect: jump.rect, label: jump.label,
           ...(backdropPage && selfHide.has(jump.shape) ? { hideAfterVisit: { shape: jump.shape, page: backdropPage } } : {}) }] : []
@@ -1637,8 +1670,8 @@ function transformPptx(data: Buffer, entries: ZipEntry[], renderer: 'libreoffice
       foregroundPages.push({ path, xml: frame })
     }
   }
-  if (renderer === 'powerpoint') {
-    const scenes = new Map(videos.flatMap((video, index) => {
+  {
+    const scenes = new Map((renderer === 'powerpoint' ? videos : []).flatMap((video, index) => {
       if (!video.shapeId || video.kind === 'gif' ||
           video.rect.x !== 0 || video.rect.y !== 0 || video.rect.w !== 1 || video.rect.h !== 1) return []
       const path = pres.slidePaths[video.slideIdx]
@@ -1669,24 +1702,34 @@ function transformPptx(data: Buffer, entries: ZipEntry[], renderer: 'libreoffice
     for (const [index, path] of pres.slidePaths.entries()) {
       const page = firstPage[index]
       const xml = text(path) ?? ''
-      if (!page || scenes.has(path) || !/<a:audioFile\b|nodeType="interactiveSeq"/.test(xml)) continue
+      const actionSounds = /<a:snd\b|<p:sndTgt\b/.test(xml)
+      const colorButtons = /<p:animClr\b/.test(xml) && /nodeType="interactiveSeq"/.test(xml)
+      if (!page || scenes.has(path) || (renderer === 'libreoffice' && !actionSounds && !colorButtons) ||
+          (!actionSounds && !/<a:audioFile\b|nodeType="interactiveSeq"/.test(xml))) continue
       const tree = findBalanced(xml, 'p:spTree')
       if (!tree) continue
       const contents = xml.slice(tree.start, tree.end)
-      const shapes = slideAudioShapes(contents)
+      const shapes = slideAudioShapes(contents, actionSounds)
       const rels = parseRels(text(relsPathOf(path)) ?? '', SLIDE_REL_TYPE)
       const video = videos.find(item => item.slideIdx === index && !item.kind)
       const { audio, clickActions, linked } = collectAudio(path, xml, shapes, rels, video?.shapeId)
       const ordered = [...shapes].sort((a, b) => contents.indexOf(a[1]) - contents.indexOf(b[1]))
         .filter(([, shape]) => !/<a:audioFile\b/.test(shape))
       const targets = new Map<string, { rect: SlideMedia['rect']; pivot: { x: number; y: number }; initiallyHidden: boolean }>()
-      const sequences = !videos.some(item => item.slideIdx === index) && !stepsBySlide.has(index) && !/<p:grpSp\b|<mc:AlternateContent\b/.test(contents)
+      const sequences = !videos.some(item => item.slideIdx === index) && !stepsBySlide.has(index) && (!/<p:grpSp\b/.test(contents) || actionSounds) && !/<mc:AlternateContent\b/.test(contents)
         ? interactiveSequences(xml) : []
       const triggers: SlideTrigger[] = sequences.flatMap(({ shape, sequence, restart }, i) => {
         const button = shapes.get(shape)
         const rect = button && hotspotRect(button, pres.slideW, pres.slideH)
         if (!rect || linked.some(link => link.shape === shape)) return []
-        const actors = parseForegroundActors(sequence, shapes, pres.slideW, pres.slideH, true)
+        // Each indefinite sibling waits for another click on the same button.
+        const list = findBalanced(sequence, 'p:childTnLst')
+        const steps = list ? topLevelBlocks(sequence.slice(list.start, list.end), 'p:par') : []
+        const stepped = steps.length > 1 && steps.length <= 32 && steps.slice(1).every(step =>
+          /<p:cond delay="indefinite"/.test(step.split('<p:childTnLst>')[0])) &&
+          steps.every(step => /presetClass="entr"/.test(step) && /masterRel="nextClick"/.test(step))
+        const actors = stepped ? steps.flatMap(step => parseForegroundActors(step, shapes, pres.slideW, pres.slideH, true))
+          : parseForegroundActors(sequence, shapes, pres.slideW, pres.slideH, true)
         if (!actors.length || actors.some(actor => !ordered.some(([id]) => id === actor.id))) return []
         const effects = actors.flatMap(({ id, rect, pivot, following, ...step }) => {
           if (!targets.has(id) || step.from.opacity === 0)
@@ -1694,13 +1737,15 @@ function transformPptx(data: Buffer, entries: ZipEntry[], renderer: 'libreoffice
           return [step, ...(following ?? [])].map(item => ({ ...item, shape: id }))
         })
         const label = decodeXml(attrsOf(button.match(/<p:cNvPr\b[^>]*>/)?.[0] ?? '').name || shape)
-        return [{ id: String(i), shape, rect, label, restart, durationMs: Math.max(
+        return [{ id: String(i), shape, rect, label, restart, ...(stepped && effects.length === steps.length ? { advanceOne: true } : {}), durationMs: Math.max(
           ...effects.map(effect => effect.startMs + effect.durationMs),
           ...audio.filter(cue => cue.trigger === 'click' && cue.shape === shape).map(cue => (cue.delayMs ?? 0) + 1),
         ), effects }]
       })
+      // Topmost shape receives the click first, independent of timing XML order.
+      if (colorButtons) triggers.sort((a, b) => contents.indexOf(shapes.get(a.shape)!) - contents.indexOf(shapes.get(b.shape)!))
       let interactive: SlideMedia['interactive']
-      if (triggers.length && triggers.length <= 32 && targets.size <= 12 && foregroundPages.length < 500) {
+      if (triggers.length && triggers.length <= 32 && targets.size <= (actionSounds ? 48 : 12) && foregroundPages.length + 4 * targets.size + 3 <= 500) {
         const select = (keep: Set<string>, source: string): string =>
           [...shapes.keys()].reduce((out, id) => keep.has(id) ? out : removeShape(out, id), source)
         const timing = findBalanced(xml, 'p:timing')!
@@ -1727,12 +1772,17 @@ function transformPptx(data: Buffer, entries: ZipEntry[], renderer: 'libreoffice
           appendForeground(path, select(new Set([id]), still), '')
         }
         flush()
-        interactive = { file, firstPage, triggers, layers }
+        interactive = { file, firstPage, triggers, layers, ...(triggers.some(t => t.advanceOne) ? { retainOnReturn: true } : {}) }
         const initial = [...targets].reduce((out, [id, target]) =>
           target.initiallyHidden ? removeShape(out, id) : out, still)
         compatibleSlides.set(path, Buffer.from(initial))
       }
       if (!audio.length && !clickActions.length && !interactive) continue
+      // Hidden or already consumed triggers must never fall back to a sound-only click.
+      if (interactive) for (const trigger of interactive.triggers) {
+        const index = clickActions.findIndex(action => action.shape === trigger.shape)
+        if (index >= 0) clickActions.splice(index, 1)
+      }
       const media = slideMedia.find(item => item.slide === page && !item.kind)
       if (media) {
         if (audio.length) media.audio = audio

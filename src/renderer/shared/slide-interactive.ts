@@ -1,10 +1,45 @@
-import { paintComposition, sprite, invalidateComposition } from './animation-compositor'
+import { paintComposition, sprite, invalidateComposition, spriteSources } from './animation-compositor'
 import type { AppState, SlideInteractiveScene } from '../../shared/types'
-import { slideActorAt } from '../../shared/slide-triggers'
+import { interpolateFill, slideActorAt } from '../../shared/slide-triggers'
 import { AnimationFrames as PdfLoader, renderForegroundPair } from './animation-client'
 import { placeSlideOverlay } from './video'
 
 const fullSlide = { x: 0, y: 0, w: 1, h: 1 }
+
+// Keep the source pixels immutable. Recolour the actual solid fill, leaving
+// text, outlines and transparent corners of the PowerPoint shape intact.
+const effects = new WeakMap<HTMLCanvasElement, { canvas: HTMLCanvasElement; pixels: ImageData; key: string }>()
+function paintEffect(source: HTMLCanvasElement, original: string | undefined, color: string | undefined, opacity: number) {
+  let cache = effects.get(source)
+  if (!cache) {
+    const canvas = document.createElement('canvas')
+    canvas.width = source.width
+    canvas.height = source.height
+    const pixels = source.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height)
+    cache = { canvas, pixels, key: '' }
+    effects.set(source, cache)
+  }
+  const key = color + ':' + opacity
+  if (cache.key === key) return cache.canvas
+  const { pixels, canvas } = cache
+  const output = new ImageData(new Uint8ClampedArray(pixels.data), pixels.width, pixels.height)
+  const data = output.data
+  const rgb = (hex: string) => [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16))
+  const from = original && rgb(original), to = color && rgb(color)
+  for (let i = 0; i < data.length; i += 4) {
+    if (!data[i + 3]) continue
+    // Stable per-pixel threshold keeps the dissolve identical in each window.
+    if (opacity < 1 && (Math.imul(i >>> 2, 0x9e3779b1) >>> 0) >= opacity * 4294967296) {
+      data[i + 3] = 0
+    } else if (from && to && Math.abs(data[i] - from[0]) + Math.abs(data[i + 1] - from[1]) +
+        Math.abs(data[i + 2] - from[2]) < 22) {
+      data[i] = to[0]; data[i + 1] = to[1]; data[i + 2] = to[2]
+    }
+  }
+  canvas.getContext('2d')!.putImageData(output, 0, 0)
+  cache.key = key
+  return canvas
+}
 
 export class SlideInteractive {
   readonly layer = document.createElement('canvas')
@@ -98,7 +133,12 @@ export class SlideInteractive {
         }
       }
       const { x, y, w: width, h: height } = layer.rect
-      items.push(sprite(request.layers[index],value.opacity,[matrix.a,matrix.b,matrix.c,matrix.d,matrix.e,matrix.f],[x*w,y*h,width*w,height*h]))
+      const fill = active?.fill
+      const source = fill || active?.dissolve
+        ? paintEffect(request.layers[index], fill?.original, fill && interpolateFill(fill, elapsed / active!.durationMs),
+          active?.dissolve ? value.opacity : 1)
+        : request.layers[index]
+      items.push(sprite(source,active?.dissolve ? 1 : value.opacity,[matrix.a,matrix.b,matrix.c,matrix.d,matrix.e,matrix.f],[x*w,y*h,width*w,height*h]))
     })
     paintComposition(this.layer,w,h,items)
     request.lastFrame = now
@@ -128,6 +168,10 @@ export class SlideInteractive {
       const base = await loader.renderRegion(scene.firstPage, fullSlide, loader.shared ? 1280 : width, signal)
       if (signal.aborted) { if (base) base.width = base.height = 0; return }
       if (!base) throw new Error('Interactive slide background unavailable')
+      // Pixel effects are local. Use the same compositor for the entire scene,
+      // including its first frame, so a late shared frame cannot overwrite it.
+      if (scene.triggers.some(trigger => trigger.effects.some(effect => effect.fill || effect.dissolve)))
+        spriteSources.delete(base)
       request.base = base
       for (const descriptor of scene.layers) {
         const layer = await renderForegroundPair(loader, descriptor.page, width, signal, descriptor.rect)

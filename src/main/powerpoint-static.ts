@@ -42,6 +42,29 @@ function command(binary: string, args: string[]): Promise<{ code: number; stderr
   })
 }
 
+// PowerPoint keeps its font list for the lifetime of the process. Run this
+// inside the export queue, so CueDeck has no staged PowerPoint document open.
+export async function refreshMacPowerpointFonts(selectedPath?: string | null): Promise<void> {
+  const application = selectedPath ?? appPath
+  if (process.platform !== 'darwin' || !existsSync(application)) return
+  const app = 'application ' + JSON.stringify(application)
+  const refresh = `with timeout of 5 seconds
+    if ${app} is running then
+      tell ${app}
+        if (count of presentations) > 0 then return
+        quit
+      end tell
+      repeat 50 times
+        if not (${app} is running) then exit repeat
+        delay 0.1
+      end repeat
+    end if
+  end timeout`
+  // If PowerPoint declines to quit, the exporter can still show its current
+  // fallback and report the missing font through the existing warning.
+  await command('/usr/bin/osascript', ['-e', refresh]).catch(() => undefined)
+}
+
 export function powerpointCacheSha(sourceSha1: string, version: string, platform: NodeJS.Platform = process.platform): string {
   // Preserve accepted Mac caches; never adopt Windows font/layout output there.
   const backendVersion = platform === 'win32' ? `win32|${version}` : version

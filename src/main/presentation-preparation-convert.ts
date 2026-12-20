@@ -28,6 +28,7 @@ export class ConversionError extends Error {
 }
 
 export interface ConvertToPdfOptions {
+  outputFormat?: 'pptx' | 'pdf'
   sofficePath: string | null
   /** Приватная копия исходника (оригинал не трогаем). */
   sourcePath: string
@@ -67,7 +68,7 @@ export async function convertSourceToPdf(options: ConvertToPdfOptions): Promise<
   const converterArgs = [
     `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
     '--headless', '--norestore', '--nologo', '--nofirststartwizard',
-    '--convert-to', PDF_EXPORT_FILTER, '--outdir', outputDir, sourcePath,
+    '--convert-to', options.outputFormat === 'pptx' ? 'pptx:Impress Office Open XML' : PDF_EXPORT_FILTER, '--outdir', outputDir, sourcePath,
   ]
   const command = process.platform === 'win32'
     ? await windowsConversionCommand(sofficePath, converterArgs, profileDir)
@@ -153,10 +154,10 @@ export async function convertSourceToPdf(options: ConvertToPdfOptions): Promise<
         reject(new ConversionError('io', `LibreOffice exit ${code}: ${stderr.trim() || 'unknown error'}`))
         return
       }
-        const generated = `${parse(sourcePath).name}.pdf`
+      const generated = `${parse(sourcePath).name}.${options.outputFormat ?? 'pdf'}`
       const pdf = join(outputDir, generated)
       if (!existsSync(pdf)) {
-        reject(new ConversionError('io', 'LibreOffice did not create a PDF (the source may be damaged)')) // i18n-ok: worker/main error
+        reject(new ConversionError('io', 'LibreOffice did not create the requested file (the source may be damaged)')) // i18n-ok: worker/main error
         return
       }
       resolve(pdf)

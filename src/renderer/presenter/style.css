@@ -730,6 +730,7 @@ body[data-role="operator"] #output-monitors { grid-area: monitor; }
   background: var(--border);
   color: var(--text);
 }
+.list-video-duration { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
 .list-row button { padding: 2px 7px; font-size: 12px; }
 .list-row.playing { border-color: var(--danger); }
 .list-row { cursor: grab; user-select: none; }
@@ -3476,3 +3477,23 @@ canvas.deck-fit-full-box { width: 100% !important; height: 100% !important; }
   line-height: 1.35;
   box-shadow: 0 2px 6px #0003;
 }
+
+/* Operator-only status outside the captured presentation frame. */
+.html-keyboard-status,
+.html-keyboard-active { display: none; }
+[data-html-deck-input]:not(.hidden) + .html-keyboard-status {
+  display: block;
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  z-index: 8;
+  max-width: calc(100% - 16px);
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: #17191eea;
+  color: #fff;
+  font-size: 11px;
+  pointer-events: none;
+}
+[data-html-deck-input]:focus + .html-keyboard-status .html-keyboard-idle { display: none; }
+[data-html-deck-input]:focus + .html-keyboard-status .html-keyboard-active { display: inline; }

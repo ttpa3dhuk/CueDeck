@@ -77,6 +77,7 @@ export type ListMode = 'loop' | 'shuffle' | 'once'
 export const LIST_FADE_MAX_MS = FADE_MAX_MS
 
 export interface ListItem {
+  enabled?: boolean
   path: string
   fileName: string
   kind: 'image' | 'video'
@@ -216,6 +217,8 @@ export interface SlideVideoLink {
 }
 
 export interface SlideForegroundStep {
+  fill?: { original: string; from: string; to: string }
+  dissolve?: boolean
   startMs: number
   durationMs: number
   from: { x: number; y: number; opacity: number }
@@ -249,6 +252,7 @@ export type SlideVideoForeground = {
 )
 
 export interface SlideInteractiveScene {
+  retainOnReturn?: boolean
   file: string
   firstPage: number
   layers: SlideInteractiveLayer[]
@@ -266,6 +270,7 @@ export interface SlideInteractiveLayer {
 }
 
 export interface SlideTrigger {
+  advanceOne?: boolean
   id: string
   shape: string
   rect: SlideMediaRect
@@ -276,11 +281,13 @@ export interface SlideTrigger {
 }
 
 export interface SlideTriggerState {
+  positions?: Record<string, number>
   runs: Record<string, number>
   actors: Record<string, SlideForegroundStep[]>
 }
 
 export type SlideAudioCue = {
+  exclusive?: boolean
   file: string
   volume: number
   loop: boolean
@@ -438,6 +445,7 @@ export interface AppState {
   slideMenuOpen?: boolean
   slideMenuOpenedAt?: number
   slideTriggerState?: SlideTriggerState
+  slideTriggerHistory?: Record<number, SlideTriggerState>
   slideEnteredAt?: number
   slideAudioClick?: { id: string; sha: string; slide: number; takeId?: string; at: number; cues: SlideAudioCue[] }
   /** Number of audio-only main-sequence clicks consumed on the current PPTX page. */

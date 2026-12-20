@@ -14,6 +14,14 @@ export function sampleAnimationFrames(points: Array<{ timeMs: number; value: num
   return points.at(-1)!.value
 }
 
+export function interpolateFill(fill: NonNullable<SlideForegroundStep['fill']>, progress: number): string {
+  return [0, 2, 4].map(offset => {
+    const start = parseInt(fill.from.slice(offset, offset + 2), 16)
+    const end = parseInt(fill.to.slice(offset, offset + 2), 16)
+    return Math.round(start + (end - start) * Math.max(0, Math.min(1, progress))).toString(16).padStart(2, '0')
+  }).join('')
+}
+
 export function slideActorAt(layer: SlideInteractiveLayer, state: SlideTriggerState | undefined, now: number,
   autoEffects: Array<SlideForegroundStep & { shape: string }> = [], enteredAt?: number) {
   const triggered = layer.shape ? state?.actors[layer.shape] ?? [] : []
@@ -49,7 +57,18 @@ export function startSlideTrigger(
   if (button && slideActorAt(button, previous, now).value.opacity <= 0) return null
   const actors = { ...previous?.actors }
   const effectsByShape = new Map<string, SlideForegroundStep[]>()
-  for (const { shape, ...effect } of trigger.effects) {
+  let positions = previous?.positions
+  let steps = trigger.effects
+  if (trigger.advanceOne) {
+    const index = positions?.[trigger.id] ?? 0
+    const next = steps[index]
+    if (!next) return null
+    // "Hide on next click" belongs to this sequence, not to other buttons.
+    if (index > 0) delete actors[steps[index - 1].shape]
+    positions = { ...positions, [trigger.id]: index + 1 }
+    steps = [next]
+  }
+  for (const { shape, ...effect } of steps) {
     const effects = effectsByShape.get(shape) ?? []
     effects.push({ ...effect, startMs: now + effect.startMs })
     effectsByShape.set(shape, effects)
@@ -58,6 +77,15 @@ export function startSlideTrigger(
     incoming.sort((a, b) => a.startMs - b.startMs)
     const target = layers.find(layer => layer.shape === shape)
     const first = incoming[0]
+    if (target && (first.fill || first.dissolve)) {
+      const current = slideActorAt(target, previous, first.startMs)
+      if (current.value.opacity <= 0 || current.effect?.dissolve) return null
+      const prior = current.effect?.fill
+      if (prior) {
+        const color = interpolateFill(prior, current.elapsed / current.effect!.durationMs)
+        first.fill = { original: prior.original, from: color, to: first.fill?.to ?? color }
+      }
+    }
     if (target && first.to.opacity === 0 && first.from.opacity > 0) {
       first.from = slideActorAt(target, previous, first.startMs).value
     }
@@ -66,5 +94,5 @@ export function startSlideTrigger(
     const firstFuture = old.findIndex(effect => effect.startMs > now)
     actors[shape] = [...(firstFuture < 0 ? old.slice(-1) : old.slice(Math.max(0, firstFuture - 1))), ...incoming]
   }
-  return { runs: { ...previous?.runs, [trigger.id]: now }, actors }
+  return { ...(positions ? { positions } : {}), runs: { ...previous?.runs, [trigger.id]: now }, actors }
 }

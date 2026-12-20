@@ -95,6 +95,7 @@ export class SlideAudio {
   private play(cues: SlideAudioCue[], sha: string, state: AppState, role: Role,
     tracks = this.tracks, timers = this.timers, at = Date.now()): void {
     const start = (cue: SlideAudioCue): void => {
+      if (cue.exclusive) this.release(tracks, timers)
       const previous = tracks.get(cue.file)
       if (previous) this.releaseTrack(previous)
       const track = document.createElement('audio')

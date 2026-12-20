@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
+import { findEnabledListPosition } from '../src/shared/list-playback'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { OpenPdfResult, PlaylistEntry } from '../src/shared/types'
 
@@ -7,18 +8,18 @@ const ipc = readFileSync(new URL('../src/main/ipc.ts', import.meta.url), 'utf8')
 const listPlayback = ipc.slice(ipc.indexOf('let listTimer:'), ipc.indexOf('/** Load a file straight to the PROGRAM'))
 
 // Run the production list controller with the file load and state store substituted.
-const controller = new Function('store', 'openFile', ts.transpileModule(`
+const controller = new Function('store', 'openFile', 'findEnabledListPosition', ts.transpileModule(`
   ${listPlayback.replace(/^export /gm, '')}
   return { startListPlayback, stopListPlayback, stepList }
 `, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText)
 
 function harness() {
   vi.useFakeTimers()
-  const playlist = ['first', 'second'].map(id => ({
-    id, kind: 'list', photoSec: 2,
-    items: [{ path: `${id}.mp4`, kind: 'video' }, { path: `${id}.png`, kind: 'image' }],
+  const playlist: PlaylistEntry[] = ['first', 'second'].map(id => ({
+    id, kind: 'list', photoSec: 2, filePath: '', fileName: id, displayName: id, speakerName: '', durationMs: 0,
+    items: [{ path: `${id}.mp4`, fileName: 'video', kind: 'video' }, { path: `${id}.png`, fileName: 'photo', kind: 'image' }],
   }))
-  const state = { playlist, listPos: -1 }
+  const state = { playlist, listPos: -1, listIndex: -1 }
   const store = {
     get: () => state,
     patch: (patch: Partial<typeof state>) => Object.assign(state, patch),
@@ -30,8 +31,8 @@ function harness() {
     startListPlayback: (id: PlaylistEntry['id']) => Promise<void>
     stopListPlayback: () => void
     stepList: (direction: number) => Promise<void>
-  } = controller(store, openFile)
-  return { ...api, openFile, patchVideo: store.patchVideo }
+  } = controller(store, openFile, findEnabledListPosition)
+  return { ...api, state, playlist, openFile, patchVideo: store.patchVideo }
 }
 
 function deferredLoad() {
@@ -93,4 +94,28 @@ it('still skips a bad file in the current list after half a second', async () =>
   expect(h.openFile).toHaveBeenCalledOnce()
   await vi.advanceTimersByTimeAsync(1)
   expect(h.openFile.mock.calls.map(([path]) => path)).toEqual(['first.mp4', 'first.png'])
+})
+
+it('applies checkbox changes to the next tick of a running loop', async () => {
+  const h = harness()
+  const entry = h.playlist[0]
+  entry.listMode = 'loop'
+  entry.items![0].kind = 'image'
+  await h.startListPlayback('first')
+  entry.items![1].enabled = false
+  await vi.advanceTimersByTimeAsync(2000)
+  entry.items![1].enabled = true
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(h.openFile.mock.calls.map(([path]) => path)).toEqual(['first.mp4', 'first.mp4', 'first.png'])
+})
+
+it('clears the last position when a finished one-pass list gives way to a presentation', async () => {
+  const h = harness()
+  h.playlist[0].listMode = 'once'
+  await h.startListPlayback('first')
+  await h.stepList(1)
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(h.state.listPos).toBe(1) // the final photo is still on air
+  h.stopListPlayback() // openFile and TAKE both do this before changing the program
+  expect(h.state).toMatchObject({ listIndex: -1, listPos: -1 })
 })
